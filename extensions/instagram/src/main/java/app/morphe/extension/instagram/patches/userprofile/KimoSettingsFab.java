@@ -47,7 +47,7 @@ public final class KimoSettingsFab {
     private static final int ELEVATION_DP = 6;
     private static final int EDGE_DP = 16;
     // Used when Instagram's bottom tab bar can't be found, to stay clear of a floating tab bar.
-    private static final int UNKNOWN_TAB_BAR_DP = 80;
+    private static final int UNKNOWN_TAB_BAR_DP = 96;
     // Tried in order. A single tab button is enough, its parent is taken as the bar.
     private static final String[] TAB_BAR_IDS = {"tab_bar", "profile_tab", "feed_tab"};
 
@@ -249,6 +249,42 @@ public final class KimoSettingsFab {
     }
 
     /**
+     * Walks up from a tab button, or from the bar itself, and returns the outermost ancestor that
+     * still looks like the bottom bar: wide, short and low on the screen. A taller ancestor is the
+     * screen layout the bar sits in. Taking that as the bar made the clearance zero, which left
+     * the button under a floating tab bar.
+     */
+    private static View barAround(View start, View root) {
+        int rootWidth = root.getWidth();
+        int rootHeight = root.getHeight();
+        if (rootWidth <= 0 || rootHeight <= 0) return null;
+
+        View best = null;
+        View view = start;
+        while (view != null && view != root) {
+            if (looksLikeBar(view, rootWidth, rootHeight)) {
+                best = view;
+            } else if (best != null) {
+                break;
+            }
+            ViewParent parent = view.getParent();
+            view = parent instanceof View ? (View) parent : null;
+        }
+        return best;
+    }
+
+    private static boolean looksLikeBar(View view, int rootWidth, int rootHeight) {
+        int width = view.getWidth();
+        int height = view.getHeight();
+        if (height <= 0 || width * 10 < rootWidth * 6 || height * 100 > rootHeight * 25) {
+            return false;
+        }
+        int[] position = new int[2];
+        view.getLocationOnScreen(position);
+        return position[1] > rootHeight / 2;
+    }
+
+    /**
      * How far the bottom tab bar reaches up into the area the button is laid out in. Zero when the
      * tab bar sits below that area, which is the case for a classic, non floating tab bar.
      */
@@ -300,14 +336,10 @@ public final class KimoSettingsFab {
                 View found = root.findViewById(id);
                 if (found == null) continue;
 
-                // A tab button is small; the bar around it is what has to be cleared.
-                ViewParent parent = found.getParent();
-                if (parent instanceof View && root.getWidth() > 0
-                        && ((View) parent).getWidth() * 10 >= root.getWidth() * 6) {
-                    found = (View) parent;
-                }
-                tabBar = new WeakReference<>(found);
-                return found;
+                View bar = barAround(found, root);
+                if (bar == null) continue;
+                tabBar = new WeakReference<>(bar);
+                return bar;
             }
             return null;
         }
