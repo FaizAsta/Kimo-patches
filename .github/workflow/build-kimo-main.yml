@@ -1,0 +1,239 @@
+name: Build Kimo mpp from zip
+
+# Put this file in your repo at: .github/workflows/build-kimo-main.yml
+#
+# What it does when you upload / replace kimo-main.zip in the repo root (or press "Run workflow"):
+#   1. Extracts the zip into the kimo-main/ folder on the main branch and commits it
+#   2. Builds the Morphe Manager patch bundle (.mpp) with Gradle
+#   3. Publishes a GitHub release for the new version with the .mpp attached
+#      (old releases are never deleted)
+#
+# Versioning: the workflow looks at the newest v<major>.<minor>.<patch> tag and uses the next
+# patch number (last v2.5.6 -> v2.5.7). With no earlier release it starts from the version in
+# the zip's gradle.properties (0.0.1). The chosen version is written into gradle.properties
+# before the build, so the .mpp and the Kimo settings screen show exactly that version.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'kimo-main*.zip'
+  workflow_dispatch:
+    inputs:
+      zip_file:
+        description: 'Zip to build (file name in repo root). Empty = newest kimo-main*.zip'
+        required: false
+        default: ''
+      version:
+        description: 'Release version like 1.0.0. Empty = auto (last release + 1)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: build-kimo-main
+  cancel-in-progress: false
+
+env:
+  SOURCE_DIR: kimo-main
+
+jobs:
+  build:
+    name: Extract, build and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Find the zip
+        env:
+          INPUT_ZIP: ${{ inputs.zip_file }}
+        run: |
+          set -euo pipefail
+          ZIP=""
+          if [ -n "${INPUT_ZIP:-}" ]; then
+            ZIP="$INPUT_ZIP"
+          else
+            # zip added or replaced by the most recent commit that touched one
+            ZIP="$(git -c core.quotepath=false log -1 --format= --name-only --diff-filter=AMR -- 'kimo-main*.zip' | grep -E '^[^/]+$' | sort | tail -n1 || true)"
+          fi
+          if [ -z "$ZIP" ]; then
+            ZIP="$(ls -1 kimo-main*.zip 2>/dev/null | sort | tail -n1 || true)"
+          fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+            echo "::error::No zip found in the repo root. Upload kimo-main.zip to the main branch first."
+            exit 1
+          fi
+          unzip -tq "$ZIP" > /dev/null || { echo "::error::$ZIP is not a valid zip file"; exit 1; }
+          echo "Using zip: $ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Extract zip into the repo
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          unzip -q "$ZIP" -d "$TMP"
+          rm -rf "$TMP/__MACOSX"
+
+          # If everything sits inside one top-level folder, use that folder as the project root
+          mapfile -t TOP < <(find "$TMP" -mindepth 1 -maxdepth 1)
+          if [ "${#TOP[@]}" -eq 1 ] && [ -d "${TOP[0]}" ]; then
+            ROOT="${TOP[0]}"
+          else
+            ROOT="$TMP"
+          fi
+          if [ ! -f "$ROOT/gradlew" ]; then
+            echo "::error::gradlew not found in $ZIP - is this the Kimo project zip?"
+            exit 1
+          fi
+
+          # Replace the old extracted copy completely so deleted files disappear too
+          rm -rf "$SOURCE_DIR"
+          mkdir -p "$SOURCE_DIR"
+          cp -a "$ROOT"/. "$SOURCE_DIR"/
+          # The project's own workflows are not copied: they would run in your repo,
+          # and the default token is not allowed to change workflow files anyway.
+          rm -rf "$SOURCE_DIR/.github" "$SOURCE_DIR/.git"
+          chmod +x "$SOURCE_DIR/gradlew"
+          echo "Extracted $ZIP into $SOURCE_DIR/ ($(find "$SOURCE_DIR" -type f | wc -l) files)"
+
+      - name: Pick the release version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          norm() {
+            local v="${1#v}" a b c
+            IFS=. read -r a b c _ <<< "$v"
+            echo "${a}.${b:-0}.${c:-0}"
+          }
+
+          PROPS="$SOURCE_DIR/gradle.properties"
+          CUR="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*([0-9][0-9.]*).*/\1/p' "$PROPS" 2>/dev/null | head -n1 || true)"
+
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            # Manual input wins
+            BASE="$(norm "$INPUT_VERSION")"
+          else
+            # Newest vX.Y.Z tag = last released version
+            LAST="$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n1 || true)"
+            if [ -n "$LAST" ]; then
+              IFS=. read -r A B C <<< "$LAST"
+              BASE="$A.$B.$((C + 1))"
+              echo "Last release was v$LAST, next is v$BASE"
+            else
+              BASE="$(norm "${CUR:-0.0.1}")"
+              echo "No earlier release found, starting at v$BASE"
+            fi
+          fi
+          if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$BASE' is not like 1.2.3"
+            exit 1
+          fi
+
+          # Never overwrite an existing release: if the tag exists, move to the next patch number
+          VERSION="$BASE"
+          while git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null 2>&1; do
+            IFS=. read -r A B C <<< "$VERSION"
+            VERSION="$A.$B.$((C + 1))"
+          done
+          if [ "$VERSION" != "$BASE" ]; then
+            echo "::notice::v$BASE already exists, using v$VERSION instead"
+          fi
+
+          # The .mpp (and the version Kimo shows in its settings) comes from gradle.properties
+          if grep -qE '^version[[:space:]]*=' "$PROPS" 2>/dev/null; then
+            sed -i -E "s/^version[[:space:]]*=.*/version = $VERSION/" "$PROPS"
+          else
+            echo "version = $VERSION" >> "$PROPS"
+          fi
+          echo "Release version: v$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Commit the extracted source to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # -f: the project's .gitignore skips *.jar, which would drop gradle-wrapper.jar
+          git add -A -f -- "$SOURCE_DIR"
+          if git diff --cached --quiet; then
+            echo "Extracted source is already up to date on main"
+          else
+            git commit -q -m "chore: extract $ZIP into $SOURCE_DIR/ (v$VERSION) [skip ci]"
+            git pull -q --rebase origin main
+            git push -q origin HEAD:main
+          fi
+          echo "Source commit: $(git rev-parse --short HEAD)"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build .mpp
+        working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          # Optional: add a repo secret GH_PACKAGES_TOKEN (classic PAT with read:packages)
+          # only if the build fails with 401/403 while downloading dependencies.
+          GITHUB_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: ./gradlew clean buildAndroid --no-daemon --console=plain
+
+      - name: Find the .mpp
+        run: |
+          set -euo pipefail
+          MPP="$(ls -1 "$SOURCE_DIR"/patches/build/libs/*.mpp 2>/dev/null | grep -vE 'sources|javadoc' | head -n1 || true)"
+          if [ -z "$MPP" ]; then
+            echo "::error::Build finished but no .mpp was produced in $SOURCE_DIR/patches/build/libs"
+            exit 1
+          fi
+          echo "Built: $MPP ($(du -h "$MPP" | cut -f1))"
+          echo "MPP=$MPP" >> "$GITHUB_ENV"
+
+      - name: Upload .mpp as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: kimo-mpp-v${{ env.VERSION }}
+          path: ${{ env.MPP }}
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHORT="$(git rev-parse --short HEAD)"
+          NOTES="${RUNNER_TEMP:-/tmp}/release-notes.md"
+          {
+            echo "Built from \`$ZIP\` (commit \`$SHORT\`)."
+            if [ -f "$SOURCE_DIR/patches-list.json" ]; then
+              echo
+              echo "Patches:"
+              (jq -r '.patches[].name' "$SOURCE_DIR/patches-list.json" | sort | sed 's/^/- /') || true
+            fi
+          } > "$NOTES"
+
+          # Old releases are kept; this only ever adds a new one
+          gh release create "v$VERSION" "$MPP" \
+            --target "$(git rev-parse HEAD)" \
+            --title "Kimo v$VERSION" \
+            --notes-file "$NOTES" \
+            --latest
+
+          FILE="$(basename "$MPP")"
+          {
+            echo "### Kimo v$VERSION"
+            echo
+            echo "- Release: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}"
+            echo "- Download: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${FILE}"
+          } >> "$GITHUB_STEP_SUMMARY"
