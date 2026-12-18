@@ -30,8 +30,12 @@ public class SettingsStatus {
     public static void hideSuggestedContent() {
         hideSuggestedContent = true;
     }
+    public static boolean disableMetaAi = false;
+    public static void disableMetaAi() {
+        disableMetaAi = true;
+    }
     public static boolean adsSection() {
-        return (disableAds || hideSuggestedContent);
+        return (disableAds || hideSuggestedContent || disableMetaAi);
     }
 
     //Filter content
@@ -252,12 +256,14 @@ public class SettingsStatus {
     public static void removeEmptyBottomSpace() {
         removeEmptyBottomSpace = true;
     }
+    public static boolean highRefreshRate = false;
+    public static void highRefreshRate() { highRefreshRate = true; }
     public static boolean moreOptionsOnPost = false;
     public static void moreOptionsOnPost() { moreOptionsOnPost = true; }
     public static boolean moreOptionsOnProfile = false;
     public static void moreOptionsOnProfile() { moreOptionsOnProfile = true; }
     public static boolean appearanceSection() {
-        return changeAppIcon || changeLikeAnimation || removeEmptyBottomSpace || fontSection()
+        return changeAppIcon || changeLikeAnimation || removeEmptyBottomSpace || highRefreshRate || fontSection()
                 || MaterialYouTheme.isAmoledAvailable() || MaterialYouTheme.isMaterialYouAvailable();
     }
     public static boolean profileSection() {
@@ -328,6 +334,7 @@ public class SettingsStatus {
         FLAGS.put(str("kimo_disable_reels_scrolling"), SettingsStatus.disableReelsScrolling);
         FLAGS.put(str("kimo_disable_ads"),SettingsStatus.disableAds);
         FLAGS.put(str("kimo_hide_suggested_content"),SettingsStatus.hideSuggestedContent);
+        FLAGS.put(str("kimo_disable_meta_ai"),SettingsStatus.disableMetaAi);
 
         FLAGS.put(str("kimo_category_hide_navigation_buttons"),SettingsStatus.hideNavigationButtons);
 
@@ -338,6 +345,7 @@ public class SettingsStatus {
         FLAGS.put(str("kimo_enable_more_options_on_post"),SettingsStatus.moreOptionsOnPost);
         FLAGS.put(str("kimo_disable_video_autoplay"),SettingsStatus.disableVideoAutoplay);
         FLAGS.put(str("kimo_remove_empty_bottom_space"),SettingsStatus.removeEmptyBottomSpace);
+        FLAGS.put(str("kimo_high_refresh_rate"),SettingsStatus.highRefreshRate);
         FLAGS.put(str("kimo_save_media_comment"),SettingsStatus.saveMediaCommentButton);
         FLAGS.put(str("kimo_copy_comment"),SettingsStatus.copyCommentButton);
         FLAGS.put(str("kimo_hide_reshare_button"),SettingsStatus.hideReshareButton);

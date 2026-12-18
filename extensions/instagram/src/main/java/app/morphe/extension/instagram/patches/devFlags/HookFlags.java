@@ -110,6 +110,12 @@ public class HookFlags {
 //        BOOL_FLAGS.put("80654", false); //ig_meta_ai_cdd_reels_viewer
     }
 
+    private static void metaAiFlags() {
+        // Runs before the user's own flag choices are applied, so those still win over these defaults.
+        if (!Pref.disableMetaAi()) return;
+        MetaAiFlags.apply(BOOL_FLAGS);
+    }
+
     private static void profileActionBarFlags() {
         Set<String> pref = Pref.userProfileActionBarButtons();
         if (!pref.equals(Set.of(Constants.AB_CREATE))) {

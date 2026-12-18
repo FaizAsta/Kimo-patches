@@ -5,6 +5,8 @@
     <string name="kimo_disable_ads">Disable ads</string>
     <string name="kimo_hide_suggested_content">Hide suggested content</string>
     <string name="kimo_hide_suggested_content_desc">Hides suggested stories, reels, threads (Suggested posts will still be shown).</string>
+    <string name="kimo_disable_meta_ai">Disable Meta AI</string>
+    <string name="kimo_disable_meta_ai_desc">Turns off Meta AI across the app: search suggestions, chat entry points, AI stickers and images, comment and Reels prompts, share sheet and more. Works by switching off Instagram\'s Meta AI feature flags, so a few spots may still appear.</string>
 
     <!-- Developer Options Section -->
     <string name="kimo_category_dev_options">Developer options</string>
@@ -165,6 +167,8 @@
     <string name="kimo_copied">Copied</string>
     <string name="kimo_more_profile_options">More profile options</string>
     <string name="kimo_remove_empty_bottom_space">Remove empty bottom space</string>
+    <string name="kimo_high_refresh_rate">120 fps</string>
+    <string name="kimo_high_refresh_rate_desc">Runs the app at your screen\'s highest refresh rate, up to 120 Hz, for smoother scrolling and animations. Uses more battery.</string>
     <string name="kimo_inbox_lock">Inbox lock</string>
     <string name="kimo_inbox_lock_desc">Hides your inbox behind your fingerprint, face or screen lock every time you open the app</string>
     <string name="kimo_inbox_lock_notifications">Block notifications</string>

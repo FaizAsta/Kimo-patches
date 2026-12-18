@@ -142,6 +142,15 @@ public class ScreenBuilder {
                     )
             );
         }
+        if (SettingsStatus.disableMetaAi) {
+            addPreference(
+                    helper.switchPreference(
+                            str("kimo_disable_meta_ai"),
+                            str("kimo_disable_meta_ai_desc"),
+                            Settings.DISABLE_META_AI
+                    )
+            );
+        }
     }
 
     public void buildFontSection() {
@@ -783,6 +792,15 @@ public class ScreenBuilder {
                             str("kimo_remove_empty_bottom_space"),
                             "",
                             Settings.REMOVE_EMPTY_BOTTOM_SPACE
+                    )
+            );
+        }
+        if (SettingsStatus.highRefreshRate) {
+            addPreference(
+                    helper.switchPreference(
+                            str("kimo_high_refresh_rate"),
+                            str("kimo_high_refresh_rate_desc"),
+                            Settings.HIGH_REFRESH_RATE
                     )
             );
         }
