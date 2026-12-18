@@ -28,6 +28,15 @@ object Constants {
                                 ARM64_V8A to 386214534,
                             ),
                     ),
+                    AppTarget(
+                        version = "459.0.0.47.68",
+                        minSdk = 28,
+                        isExperimental = true,
+                        versionCodes =
+                            mapOf(
+                                ARM64_V8A to 386513489,
+                            ),
+                    ),
                 ),
         )
 
