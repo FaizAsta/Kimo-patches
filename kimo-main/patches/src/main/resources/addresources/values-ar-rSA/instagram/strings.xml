@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Ads Section -->
+    <string name="kimo_category_ads">إعلانات</string>
+    <string name="kimo_disable_ads">تعطيل الإعلانات</string>
+    <string name="kimo_hide_suggested_content">إخفاء المحتويات المقترحة</string>
+    <string name="kimo_hide_suggested_content_desc">يخفي القصص، الريلز، ومواضيع ثريدز المقترحة (ستظل المنشورات المقترحة ظاهرة).</string>
+    <!-- Developer Options Section -->
+    <string name="kimo_category_dev_options">خيارات المطورين</string>
+    <string name="kimo_enable_dev_options">تفعيل خيارات المطورين</string>
+    <string name="kimo_enable_dev_options_desc">يفتح خِيار المطور بالضغط المطول على أيقونة الصفحة الرئيسة</string>
+    <string name="kimo_directly_open_metaconfig">فتح تجاوزات إعدادات MetaConfig مباشرةً</string>
+    <!-- Links Section -->
+    <string name="kimo_category_links">الروابط</string>
+    <!-- Ghost Section -->
+    <string name="kimo_category_ghost">شبح</string>
+    <string name="kimo_view_stories_anonymously">شاهد القصص بشكل مجهول</string>
+    <string name="kimo_view_live_anonymously">شاهد العرض الحي بشكل مجهول</string>
+    <string name="kimo_disable_typing_status">تعطيل حالة الكتابة</string>
+    <string name="kimo_disable_screenshot_detection">تعطيل الكشف عن لقطة الشاشة</string>
+    <string name="kimo_ghost_modes_on">وضع الشبح: قيد التشغيل</string>
+    <string name="kimo_ghost_modes_default">وضع الشبح: افتراضي</string>
+    <!-- Distraction-Free Section -->
+    <string name="kimo_disable_explore">تعطيل صفحة الإستكشاف</string>
+    <!-- Miscellaneous Section -->
+    <string name="kimo_fbi_follows_you">يتابعك</string>
+    <string name="kimo_copy_comment">نسخ التعليق</string>
+    <string name="kimo_copy_username">نسخ إسم المستخدم</string>
+    <string name="kimo_copy_full_name">نسخ الإسم الكامل</string>
+    <string name="kimo_copy_user_id">نسخ معرف المستخدم</string>
+    <string name="kimo_copy_bio">نسخ البيانات</string>
+    <string name="kimo_copied">تم النسخ</string>
+    <!-- DM Section -->
+    <!-- Story Section -->
+    <!-- Download Media Section -->
+    <string name="kimo_category_download_media">تنزيل الوسائط</string>
+    <string name="kimo_download_audio">تنزيل الصوت</string>
+    <string name="kimo_download_all">تنزيل الكل</string>
+    <string name="kimo_downloading_media">جار تنزيل: </string>
+    <string name="kimo_downloaded_media">تم التنزيل: </string>
+    <!-- Posts Section -->
+    <string name="kimo_post_options">خيارات المنشور</string>
+    <string name="kimo_more_options">المزيد من الخيارات</string>
+    <!-- Navigation Section -->
+    <!-- Information Section -->
+    <string name="kimo_category_about">حول</string>
+    <string name="kimo_patch_enabled">مفعّل</string>
+    <string name="kimo_patch_disabled">مُعطّل</string>
+    <!-- Export and Import Section -->
+    <string name="kimo_fail_no_file">لم يتم العثور على الملف</string>
+    <string name="kimo_import_fail">فشل الاستيراد</string>
+    <string name="kimo_ok">موافق</string>
+    <string name="kimo_cancel">إلغاء</string>
+    <!-- Open With Section -->
+    <!-- Like Animation Section -->
+    <!-- For arrays -->
+    <string name="kimo_array_default">الافتراضي</string>
+    <!-- Welcome Message -->
+    <string name="kimo_tap_here">إضغط هنا !!</string>
+    <!-- Action Bar Section -->
+    <string name="kimo_action_bar_button_settings_icon">أيقونة الإعدادات</string>
+    <!-- Font Section -->
+    <!-- Developer Options Section -->
+    <!-- Story filters -->
+    <!-- Save Instants -->
+    <!-- Save & view deleted (unsent) direct messages -->
+    <!-- Recommended flags -->
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kimo_title_settings">Ustawienia Kimo</string>
+    <string name="kimo_title_kimo_patches">Modyfikacje Kimo</string>
+</resources>
