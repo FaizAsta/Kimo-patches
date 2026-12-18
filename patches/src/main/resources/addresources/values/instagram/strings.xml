@@ -311,6 +311,8 @@
     <!-- Navigation Section -->
     <string name="kimo_category_hide_navigation_buttons">Hide navigation buttons</string>
     <string name="kimo_category_navigation_tabs">Navigation bar</string>
+    <string name="kimo_liquid_glass_nav_bar">Liquid glass navigation bar</string>
+    <string name="kimo_liquid_glass_nav_bar_desc">Blurs and bends what is behind the bottom bar, with lit edges. Full effect on Android 13+, blur only on Android 12.</string>
     <string name="kimo_navigation_tabs_title">Show and reorder tabs</string>
     <string name="kimo_navigation_tabs_summary">Choose visible bottom tabs and drag to reorder them</string>
     <string name="kimo_navigation_startup_tab">App startup tab</string>

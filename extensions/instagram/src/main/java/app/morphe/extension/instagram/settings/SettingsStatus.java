@@ -314,6 +314,10 @@ public class SettingsStatus {
         if (!hideNavigationButtons) NavigationBarPatch.registerStartupFeed();
         hideNavigationButtons = true;
     }
+    public static boolean liquidGlassNavBar = false;
+    public static void liquidGlassNavBar() {
+        liquidGlassNavBar = true;
+    }
 
     // Developer section.
     public static boolean enableDeveloperOptions = false;
@@ -337,6 +341,7 @@ public class SettingsStatus {
         FLAGS.put(str("kimo_disable_meta_ai"),SettingsStatus.disableMetaAi);
 
         FLAGS.put(str("kimo_category_hide_navigation_buttons"),SettingsStatus.hideNavigationButtons);
+        FLAGS.put(str("kimo_liquid_glass_nav_bar"),SettingsStatus.liquidGlassNavBar);
 
         FLAGS.put(str("kimo_category_downloads"),SettingsStatus.downloadMedia);
         FLAGS.put(str("kimo_download_voice_media"),SettingsStatus.downloadVoiceMessage);

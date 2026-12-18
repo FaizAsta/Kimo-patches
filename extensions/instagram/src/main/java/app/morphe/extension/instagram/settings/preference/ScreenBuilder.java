@@ -1107,6 +1107,16 @@ public class ScreenBuilder {
     }
 
     public void buildNavigationSection() {
+        if (SettingsStatus.liquidGlassNavBar) {
+            addPreference(
+                    helper.switchPreference(
+                            str("kimo_liquid_glass_nav_bar"),
+                            str("kimo_liquid_glass_nav_bar_desc"),
+                            Settings.LIQUID_GLASS_NAV_BAR
+                    )
+            );
+        }
+
         if (!(SettingsStatus.hideNavigationButtons)) return;
 
         addPreference(
@@ -1324,7 +1334,7 @@ public class ScreenBuilder {
 
         addHomeCategory(Constants.KIMO_FRAGMENT_ACTION_BAR);
 
-        if (SettingsStatus.hideNavigationButtons){
+        if (SettingsStatus.hideNavigationButtons || SettingsStatus.liquidGlassNavBar){
             addHomeCategory(Constants.KIMO_FRAGMENT_NAV_BTNS);
         }
 

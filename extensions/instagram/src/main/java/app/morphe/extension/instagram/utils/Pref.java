@@ -121,6 +121,11 @@ public class Pref {
         return SharedPref.getBooleanPref(Settings.PAUSE_REELS_WATCH_HISTORY) || getTurnOnAllGhostModes();
     }
 
+    /** The liquid glass nav bar is patched in and its switch is on. */
+    public static boolean liquidGlassNavBar() {
+        return SettingsStatus.liquidGlassNavBar && SharedPref.getBooleanPref(Settings.LIQUID_GLASS_NAV_BAR);
+    }
+
     public static boolean disableScreenshotDetection() {
         return SharedPref.getBooleanPref(Settings.DISABLE_SCREENSHOT_DETECTION) || Pref.getTurnOnAllGhostModes();
     }
