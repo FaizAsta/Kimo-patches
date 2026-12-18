@@ -3,7 +3,8 @@ name: Build Kimo mpp from zip
 # Put this file in your repo at: .github/workflows/build-kimo-main.yml
 #
 # What it does when you upload / replace kimo-main.zip in the repo root (or press "Run workflow"):
-#   1. Extracts the zip into the kimo-main/ folder on the main branch and commits it
+#   1. Extracts the zip straight into the root of the main branch and commits it
+#      (the .github folder and the zip files in the root are never touched)
 #   2. Builds the Morphe Manager patch bundle (.mpp) with Gradle
 #   3. Publishes a GitHub release for the new version with the .mpp attached
 #      (old releases are never deleted)
@@ -39,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SOURCE_DIR: kimo-main
+  SOURCE_DIR: .
 
 jobs:
   build:
@@ -95,15 +96,16 @@ jobs:
             exit 1
           fi
 
-          # Replace the old extracted copy completely so deleted files disappear too
-          rm -rf "$SOURCE_DIR"
-          mkdir -p "$SOURCE_DIR"
-          cp -a "$ROOT"/. "$SOURCE_DIR"/
           # The project's own workflows are not copied: they would run in your repo,
           # and the default token is not allowed to change workflow files anyway.
-          rm -rf "$SOURCE_DIR/.github" "$SOURCE_DIR/.git"
-          chmod +x "$SOURCE_DIR/gradlew"
-          echo "Extracted $ZIP into $SOURCE_DIR/ ($(find "$SOURCE_DIR" -type f | wc -l) files)"
+          rm -rf "$ROOT/.github" "$ROOT/.git"
+
+          # Replace the old extracted copy completely so deleted files disappear too.
+          # Kept: .git, your .github (this workflow) and the zip files in the repo root.
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name '*.zip' -exec rm -rf {} +
+          cp -a "$ROOT"/. ./
+          chmod +x gradlew
+          echo "Extracted $ZIP into the repo root ($(find "$ROOT" -type f | wc -l) files)"
 
       - name: Pick the release version
         env:
@@ -168,7 +170,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "Extracted source is already up to date on main"
           else
-            git commit -q -m "chore: extract $ZIP into $SOURCE_DIR/ (v$VERSION) [skip ci]"
+            git commit -q -m "chore: extract $ZIP (v$VERSION) [skip ci]"
             git pull -q --rebase origin main
             git push -q origin HEAD:main
           fi
