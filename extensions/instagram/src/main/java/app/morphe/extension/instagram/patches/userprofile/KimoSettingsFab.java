@@ -1,0 +1,356 @@
+/*
+ * Copyright (C) 2026 kimo
+ *
+ * See the included NOTICE file for GPLv3 §7(b) terms that apply to this code.
+ */
+
+package app.morphe.extension.instagram.patches.userprofile;
+
+import static app.morphe.extension.instagram.utils.IgStr.str;
+
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.ScrollView;
+
+import java.lang.ref.WeakReference;
+
+import app.morphe.extension.instagram.constants.UI;
+import app.morphe.extension.instagram.settings.preference.fragments.FragmentHook;
+import app.morphe.extension.instagram.utils.Pref;
+import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.ResourceType;
+import app.morphe.extension.shared.ResourceUtils;
+
+/**
+ * Floating Kimo settings button shown at the bottom right of the user's own profile.
+ *
+ * <p>The button lives in a layout that belongs to the profile screen, not in the profile header.
+ * The header is a list row that gets recycled when it scrolls away, and a button tied to it would
+ * disappear with it. Showing and hiding follows the profile screen instead, so the button stays
+ * while the profile scrolls and goes away when the person switches tab.
+ */
+public final class KimoSettingsFab {
+    private static final int SIZE_DP = 52;
+    private static final int ICON_PADDING_DP = 14;
+    private static final int ELEVATION_DP = 6;
+    private static final int EDGE_DP = 16;
+    // Used when Instagram's bottom tab bar can't be found, to stay clear of a floating tab bar.
+    private static final int UNKNOWN_TAB_BAR_DP = 80;
+    // Tried in order. A single tab button is enough, its parent is taken as the bar.
+    private static final String[] TAB_BAR_IDS = {"tab_bar", "profile_tab", "feed_tab"};
+
+    private KimoSettingsFab() {
+    }
+
+    /**
+     * Puts the floating button on the profile screen that {@code anchor} (the profile header)
+     * belongs to. Safe to call again for the same screen, the existing button is reused.
+     */
+    public static void attach(ViewGroup anchor) {
+        if (anchor == null) return;
+        try {
+            anchor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View view) {
+                    place(view);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View view) {
+                    // Nothing to do. The button follows the screen, not the header row.
+                }
+            });
+            if (anchor.isAttachedToWindow()) place(anchor);
+        } catch (Exception e) {
+            Logger.printException(() -> "Failed to attach kimo settings button: ", e);
+        }
+    }
+
+    private static void place(View anchor) {
+        try {
+            View scope = findScope(anchor);
+            Fab fab = null;
+            boolean created = false;
+
+            ViewParent candidate = scope.getParent();
+            while (candidate instanceof View) {
+                View view = (View) candidate;
+                candidate = candidate.getParent();
+                if (!canHostOverlay(view)) continue;
+
+                ViewGroup host = (ViewGroup) view;
+                fab = findFab(host);
+                if (fab != null) break;
+
+                Fab fresh = createFab(host.getContext());
+                try {
+                    host.addView(fresh);
+                } catch (RuntimeException e) {
+                    // Some layouts refuse extra children, so try the next one up.
+                    continue;
+                }
+                fab = fresh;
+                created = true;
+                break;
+            }
+
+            if (fab == null) {
+                View content = anchor.getRootView().findViewById(android.R.id.content);
+                if (content instanceof FrameLayout) {
+                    ViewGroup contentHost = (ViewGroup) content;
+                    fab = findFab(contentHost);
+                    if (fab == null) {
+                        fab = createFab(contentHost.getContext());
+                        contentHost.addView(fab);
+                        created = true;
+                    }
+                }
+            }
+            if (fab == null) return;
+
+            fab.setScope(scope);
+            applyStyle(fab);
+
+            if (created && Pref.firstTimeKimo()) {
+                fab.startPulse();
+                Pref.setFirstTimeKimo(false);
+            }
+        } catch (Exception e) {
+            Logger.printException(() -> "Failed to place kimo settings button: ", e);
+        }
+    }
+
+    /**
+     * The view whose visibility decides whether the button is shown: the nearest ancestor of the
+     * header that covers most of the screen, which is the profile's list. It stays attached while
+     * the header row is recycled. Falls back to the header itself.
+     */
+    private static View findScope(View anchor) {
+        View root = anchor.getRootView();
+        int rootWidth = root.getWidth();
+        int rootHeight = root.getHeight();
+
+        ViewParent parent = anchor.getParent();
+        View firstAncestor = null;
+        while (parent instanceof View) {
+            View view = (View) parent;
+            if (firstAncestor == null) firstAncestor = view;
+            boolean coversScreen = rootWidth > 0
+                    && view.getWidth() * 10 >= rootWidth * 9
+                    && view.getHeight() * 10 >= rootHeight * 4;
+            if (coversScreen) return view;
+            parent = parent.getParent();
+        }
+        return firstAncestor != null ? firstAncestor : anchor;
+    }
+
+    private static boolean canHostOverlay(View view) {
+        if (!(view instanceof FrameLayout)) return false;
+        // Scroll views take a single child and throw on a second.
+        if (view instanceof ScrollView || view instanceof HorizontalScrollView) return false;
+        return !view.getClass().getName().contains("ScrollView");
+    }
+
+    private static Fab findFab(ViewGroup host) {
+        for (int i = 0; i < host.getChildCount(); i++) {
+            View child = host.getChildAt(i);
+            if (child instanceof Fab) return (Fab) child;
+        }
+        return null;
+    }
+
+    private static Fab createFab(Context context) {
+        Fab fab = new Fab(context);
+
+        int size = dp(context, SIZE_DP);
+        int edge = dp(context, EDGE_DP);
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(size, size, Gravity.BOTTOM | Gravity.END);
+        params.setMarginEnd(edge);
+        params.bottomMargin = edge;
+        fab.setLayoutParams(params);
+
+        int padding = dp(context, ICON_PADDING_DP);
+        fab.setPadding(padding, padding, padding, padding);
+        fab.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        fab.setElevation(dp(context, ELEVATION_DP));
+        fab.setClickable(true);
+        fab.setFocusable(true);
+        // Hidden until the screen is known to be on show, see sync().
+        fab.setVisibility(View.GONE);
+
+        String label = str("kimo_title_settings");
+        fab.setContentDescription(label);
+        fab.setTooltipText(label);
+        fab.setOnClickListener(view -> {
+            try {
+                fab.stopPulse();
+                FragmentHook.startSettings();
+            } catch (Exception e) {
+                Logger.printException(() -> "Kimo settings button click failed: ", e);
+            }
+        });
+        return fab;
+    }
+
+    // Colours are read each time so a light/dark switch is picked up.
+    private static void applyStyle(ImageView fab) {
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.OVAL);
+        background.setColor(UI.getThemedColour("igds_color_secondary_background"));
+        background.setStroke(Math.max(1, dp(fab.getContext(), 1)),
+                UI.getThemedColour("igds_color_separator"));
+        fab.setBackground(background);
+        UI.setThemedIcon(fab, UI.DRAWABLE_GEAR_ICON);
+    }
+
+    private static int dp(Context context, int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, context.getResources().getDisplayMetrics()));
+    }
+
+    // Tab pages stay attached and VISIBLE while swiped out of view, so isShown() alone can't tell.
+    private static boolean onScreen(View view) {
+        Rect visible = new Rect();
+        return view.isShown()
+                && view.getGlobalVisibleRect(visible)
+                && visible.width() * 2 > view.getWidth();
+    }
+
+    private static void sync(Fab fab) {
+        View scope = fab.scope.get();
+        boolean show = scope != null && scope.isAttachedToWindow() && onScreen(scope);
+
+        int visibility = show ? View.VISIBLE : View.GONE;
+        if (fab.getVisibility() != visibility) fab.setVisibility(visibility);
+        if (!show) return;
+
+        ViewGroup.LayoutParams raw = fab.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
+
+        int bottom = dp(fab.getContext(), EDGE_DP) + tabBarClearance(fab);
+        if (params.bottomMargin != bottom) {
+            params.bottomMargin = bottom;
+            fab.setLayoutParams(params);
+        }
+    }
+
+    /**
+     * How far the bottom tab bar reaches up into the area the button is laid out in. Zero when the
+     * tab bar sits below that area, which is the case for a classic, non floating tab bar.
+     */
+    private static int tabBarClearance(Fab fab) {
+        ViewParent parent = fab.getParent();
+        if (!(parent instanceof View)) return 0;
+        View host = (View) parent;
+
+        View bar = fab.findTabBar();
+        if (bar == null) return dp(fab.getContext(), UNKNOWN_TAB_BAR_DP);
+        if (!bar.isShown()) return 0;
+
+        int[] hostPosition = new int[2];
+        int[] barPosition = new int[2];
+        host.getLocationOnScreen(hostPosition);
+        bar.getLocationOnScreen(barPosition);
+
+        int hostTop = hostPosition[1];
+        int hostBottom = hostTop + host.getHeight();
+        int barTop = barPosition[1];
+
+        // A bar that isn't down in the lower half of the host isn't the bottom tab bar.
+        if (barTop <= hostTop + host.getHeight() / 2) return 0;
+        return Math.max(0, hostBottom - barTop);
+    }
+
+    private static final class Fab extends ImageView implements ViewTreeObserver.OnPreDrawListener {
+        private WeakReference<View> scope = new WeakReference<>(null);
+        private WeakReference<View> tabBar = new WeakReference<>(null);
+        private ObjectAnimator pulse;
+
+        Fab(Context context) {
+            super(context);
+        }
+
+        void setScope(View view) {
+            scope = new WeakReference<>(view);
+        }
+
+        // Looked up once and kept, a hierarchy search on every frame would be wasteful.
+        View findTabBar() {
+            View cached = tabBar.get();
+            if (cached != null && cached.isAttachedToWindow()) return cached;
+
+            View root = getRootView();
+            for (String name : TAB_BAR_IDS) {
+                int id = ResourceUtils.getIdentifier(ResourceType.ID, name);
+                if (id == 0) continue;
+                View found = root.findViewById(id);
+                if (found == null) continue;
+
+                // A tab button is small; the bar around it is what has to be cleared.
+                ViewParent parent = found.getParent();
+                if (parent instanceof View && root.getWidth() > 0
+                        && ((View) parent).getWidth() * 10 >= root.getWidth() * 6) {
+                    found = (View) parent;
+                }
+                tabBar = new WeakReference<>(found);
+                return found;
+            }
+            return null;
+        }
+
+        void startPulse() {
+            stopPulse();
+            pulse = ObjectAnimator.ofFloat(this, "alpha", 0.6f, 1.0f);
+            pulse.setDuration(1000L);
+            pulse.setRepeatCount(ValueAnimator.INFINITE);
+            pulse.setRepeatMode(ValueAnimator.REVERSE);
+            pulse.start();
+        }
+
+        void stopPulse() {
+            if (pulse == null) return;
+            pulse.cancel();
+            pulse = null;
+            setAlpha(1f);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            ViewTreeObserver observer = getViewTreeObserver();
+            observer.removeOnPreDrawListener(this);
+            observer.addOnPreDrawListener(this);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            getViewTreeObserver().removeOnPreDrawListener(this);
+            stopPulse();
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        public boolean onPreDraw() {
+            try {
+                sync(this);
+            } catch (Throwable t) {
+                Logger.printException(() -> "Kimo settings button sync failed: ", t);
+            }
+            return true;
+        }
+    }
+}

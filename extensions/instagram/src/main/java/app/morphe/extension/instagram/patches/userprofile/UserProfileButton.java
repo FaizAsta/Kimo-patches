@@ -10,10 +10,8 @@ import android.view.ViewGroup;
 import java.util.Set;
 
 import app.morphe.extension.shared.Logger;
-import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.instagram.entity.ProfileInfo;
 import app.morphe.extension.instagram.utils.Pref;
-import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.constants.Constants;
 import app.morphe.extension.instagram.patches.userprofile.ProfileMoreOption;
 
@@ -46,7 +44,8 @@ public class UserProfileButton {
                     && Pref.isMoreOptionsOnProfilePatched();
 
             if (showSettings){
-                UI.kimoSettingsButton(viewGroup, showProfileOptions ? 0 : Dim.dp8);
+                // Floats at the bottom right of the profile instead of sitting in the header.
+                KimoSettingsFab.attach(viewGroup);
             }
             if(showProfileOptions){
                 ProfileMoreOption.addProfileMoreOptionsButton(viewGroup, profileInfo);
