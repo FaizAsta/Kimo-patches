@@ -126,8 +126,14 @@ public final class LiquidGlassDrawable extends Drawable {
     private boolean retryPosted;
     private final Runnable retry = () -> {
         retryPosted = false;
-        if (!broken && host.isShown()) host.postInvalidateOnAnimation();
+        invalidateHostForRetry();
     };
+
+    // A method, not inline in the lambda above: a lambda in a field initializer may not read the blank final `host`
+    // directly, because javac checks it before the constructor has assigned it.
+    private void invalidateHostForRetry() {
+        if (!broken && host.isShown()) host.postInvalidateOnAnimation();
+    }
 
     private ViewTreeObserver observer;
     private final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
