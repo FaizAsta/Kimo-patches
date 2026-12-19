@@ -9,6 +9,7 @@ package app.morphe.extension.instagram.patches.navigation.glass;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -37,6 +38,8 @@ import androidx.annotation.RequiresApi;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
@@ -54,6 +57,14 @@ import app.morphe.extension.crimera.KimoUtils;
  * is not the whole view. It is a pill around the tabs, with a margin at the sides and the bar's own space for the home
  * indicator left clear, so the bar floats. When Instagram's own floating bar is on, the view is already the pill and the
  * glass fills it.
+ *
+ * Video: a SurfaceView is never painted into the recording (it is a hole), and a TextureView is not always painted into it
+ * either. So every video view under the glass is copied on its own at a small size (PixelCopy for a SurfaceView,
+ * TextureView.getBitmap for a TextureView) and the copy is painted into the recording over the view's visible part.
+ * Without that the glass is see-through over a video: the video stays sharp behind it and nothing is blurred or bent.
+ * A video that moves is copied up to about 30 times a second; a paused one (the same picture 8 times in a row) is only
+ * looked at 5 times a second and is not redrawn until it moves. If copies keep failing or come back black the glass stays
+ * see-through over that video, the copies slow down to one every 1.5 s, and the reason is in liquid_glass_debug.txt.
  *
  * Staying fresh without a render loop: the recording is redone in a pre-draw listener, which only runs when the window is
  * going to draw a frame anyway (a scroll, a video frame, an animation). Nothing is invalidated from here, so a screen that
@@ -80,8 +91,15 @@ public final class LiquidGlassDrawable extends Drawable {
     private static final float HANDLE_GAP_DP = 6f;     // clear space between the pill and the home indicator
 
     // video behind the glass is copied from its surface (a SurfaceView is not painted into the recording)
-    private static final long COPY_GAP_MS = 33;
+    private static final long COPY_GAP_MS = 33;        // PixelCopy of a SurfaceView
+    private static final long TEXTURE_GAP_MS = 50;     // TextureView.getBitmap is a synchronous read back: not as often
     private static final int COPY_MAX_PX = 360;
+    private static final int TEXTURE_MAX_PX = 240;
+    private static final int GIVE_UP_AFTER = 12;       // failed or black copies in a row before the copies slow down
+    private static final long SLOW_GAP_MS = 1500;
+    private static final int BLACK_PEAK = 1;           // no point of a copy brighter than this: it is black, not a picture
+    private static final int IDLE_AFTER = 8;           // identical copies in a row: the video is paused, stop redrawing
+    private static final long IDLE_GAP_MS = 200;       // how often a paused video is looked at to see if it moved
     private static final Set<String> REPORTED_MEDIA = new HashSet<>();
 
     private final View host;
@@ -109,6 +127,7 @@ public final class LiquidGlassDrawable extends Drawable {
     private boolean broken;
     private boolean recorded;
     private boolean recording;
+    private boolean drawing;   // inside draw(): a TextureView is not read back in the middle of a draw
     private boolean geometryDirty = true;
     private int geometryW = -1;
     private int geometryH = -1;
@@ -118,11 +137,24 @@ public final class LiquidGlassDrawable extends Drawable {
         Bitmap back;
         boolean pending;
         long requested;
+        int failures;   // copies in a row that failed or came back black
+        int lastHash;   // of the sampled points of the last good copy
+        int same;       // good copies in a row that were the same picture
+        // the glasses that have this video under them, and when each last asked: a new copy redraws all of them
+        final WeakHashMap<LiquidGlassDrawable, Long> users = new WeakHashMap<>();
     }
 
-    private final WeakHashMap<SurfaceView, Tap> taps = new WeakHashMap<>();
-    private final ArrayList<SurfaceView> seen = new ArrayList<>();   // surfaces under the glass in the last recording
-    private final ArrayList<SurfaceView> local = new ArrayList<>();
+    /**
+     * One copy per video view, shared by every glass (the bottom bar and the round buttons can all be over the same
+     * video): each one asking for its own copy would read the video back several times a frame. Main thread only.
+     */
+    private static final WeakHashMap<View, Tap> TAPS = new WeakHashMap<>();
+    private static final long USER_TTL_MS = 1500;   // a glass that has not had the video under it for this long is dropped
+    private final ArrayList<View> seen = new ArrayList<>();   // video views under the glass in the last recording
+    private final ArrayList<View> local = new ArrayList<>();
+    private final ArrayList<View> before = new ArrayList<>(); // the children painted before the branch, in painting order
+    private final Matrix tvMatrix = new Matrix();
+    private final Rect visible = new Rect();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Rect dst = new Rect();
@@ -200,12 +232,15 @@ public final class LiquidGlassDrawable extends Drawable {
 
         if (!broken && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
             try {
+                drawing = true;
                 drawGlass(canvas, b, gw, gh, r);
                 return;
             } catch (Throwable t) {
                 broken = true;
                 KimoUtils.logger(t);
                 debug("glass drawing failed, plain box from now on (Android " + Build.VERSION.SDK_INT + "): " + t);
+            } finally {
+                drawing = false;
             }
         } else if (!broken && !plainLogged) {
             plainLogged = true;
@@ -468,8 +503,8 @@ public final class LiquidGlassDrawable extends Drawable {
 
     /**
      * Paints what lies under the glass into c, in the glass's own pixels: for every ancestor from the window down, its
-     * background, then the siblings that come before the branch the view is in. Anything that is not on screen under
-     * the glass is skipped.
+     * background, then the siblings that are painted before the branch the view is in (by Z, then by position, the way
+     * Android paints them). Anything that is not on screen under the glass is skipped.
      */
     private void paintBackdrop(Canvas c, int w, int h) {
         host.getLocationInWindow(hostLoc);
@@ -497,9 +532,9 @@ public final class LiquidGlassDrawable extends Drawable {
             }
             if (!(ancestor instanceof ViewGroup)) continue;
             ViewGroup group = (ViewGroup) ancestor;
-            int index = group.indexOfChild(branch);
-            for (int k = 0; k < index; k++) {
-                View sibling = group.getChildAt(k);
+            paintedBefore(group, branch, before);
+            for (int k = 0; k < before.size(); k++) {
+                View sibling = before.get(k);
                 if (sibling.getVisibility() != View.VISIBLE || sibling.getAlpha() <= 0f) continue;
                 sibling.getLocationInWindow(otherLoc);
                 int dx = otherLoc[0] - hostLoc[0];
@@ -512,21 +547,44 @@ public final class LiquidGlassDrawable extends Drawable {
                 c.translate(dx, dy);
                 sibling.draw(c);
                 c.restoreToCount(save);
-                // a SurfaceView leaves a hole in the recording: put its latest copy there
+                // a video view leaves a hole (or nothing at all) in the recording: put its latest copy there
                 for (int m = 0; m < local.size(); m++) drawTap(c, local.get(m), w, h);
             }
         }
     }
 
+    /**
+     * The children of the group that are painted before the branch, in the order they are painted. Android sorts the
+     * children by Z and keeps the order of the ones with the same Z, so a sibling with a higher index can still be under
+     * the branch (and a sibling with a lower index can be over it).
+     */
+    private static void paintedBefore(ViewGroup group, View branch, ArrayList<View> out) {
+        out.clear();
+        int index = group.indexOfChild(branch);
+        float branchZ = branch.getZ();
+        int n = group.getChildCount();
+        for (int k = 0; k < n; k++) {
+            View child = group.getChildAt(k);
+            if (child == branch) continue;
+            float z = child.getZ();
+            if (!DrawOrder.before(z, k, branchZ, index)) continue;
+            int at = out.size();
+            while (at > 0 && out.get(at - 1).getZ() > z) at--;   // a stable insertion by Z, as Android sorts them
+            out.add(at, child);
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------ video
 
-    private void collectMedia(View v, int depth, ArrayList<SurfaceView> out) {
+    /** Every SurfaceView and TextureView in the branch (a video is one of the two), in out. */
+    private void collectMedia(View v, int depth, ArrayList<View> out) {
         // Feed posts are nested deep (a list, a post, several wrappers, the player): a shallow limit missed the video
         if (depth > 120 || v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return;
         if (v instanceof SurfaceView) {
-            out.add((SurfaceView) v);
+            out.add(v);
             report(v, "SurfaceView", depth);
         } else if (v instanceof TextureView) {
+            out.add(v);
             report(v, "TextureView", depth);
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
@@ -620,47 +678,73 @@ public final class LiquidGlassDrawable extends Drawable {
         return name;
     }
 
-    /** Average brightness (0 to 255) of a 5 by 5 grid of points in the bitmap, or -1 if it cannot be read. */
-    private static int sampleBrightness(Bitmap b) {
+    private int samplePeak;   // from sample(): the brightest of the points, 0 to 255 (-1 if the bitmap could not be read)
+    private int sampleHash;   // from sample(): all the points together, to tell if the picture moved
+
+    /**
+     * Looks at a 5 by 5 grid of points in the bitmap. The brightest point is what says a copy is black: the average does
+     * not, because a night video is dark all over and is still a picture. The points together say if the picture changed.
+     */
+    private void sample(Bitmap b) {
+        samplePeak = -1;
+        sampleHash = 0;
         try {
-            int sum = 0;
+            int peak = 0;
+            int hash = 17;
             for (int yi = 0; yi < 5; yi++) {
                 for (int xi = 0; xi < 5; xi++) {
                     int px = b.getPixel((b.getWidth() - 1) * xi / 4, (b.getHeight() - 1) * yi / 4);
-                    sum += (((px >> 16) & 0xFF) * 299 + ((px >> 8) & 0xFF) * 587 + (px & 0xFF) * 114) / 1000;
+                    int lum = (((px >> 16) & 0xFF) * 299 + ((px >> 8) & 0xFF) * 587 + (px & 0xFF) * 114) / 1000;
+                    if (lum > peak) peak = lum;
+                    hash = hash * 31 + px;
                 }
             }
-            return sum / 25;
-        } catch (Throwable t) {
-            return -1;
+            samplePeak = peak;
+            sampleHash = hash;
+        } catch (Throwable ignored) {
+            // cannot be read: samplePeak stays -1
         }
     }
 
-    private void drawTap(Canvas c, SurfaceView sv, int w, int h) {
-        sv.getLocationInWindow(otherLoc);
+    private void drawTap(Canvas c, View v, int w, int h) {
+        v.getLocationInWindow(otherLoc);
         int dx = otherLoc[0] - hostLoc[0];
         int dy = otherLoc[1] - hostLoc[1];
-        if (dx >= w || dy >= h || dx + sv.getWidth() <= 0 || dy + sv.getHeight() <= 0) return;
-        if (!seen.contains(sv)) seen.add(sv);
-        Tap t = taps.get(sv);
+        if (dx >= w || dy >= h || dx + v.getWidth() <= 0 || dy + v.getHeight() <= 0) return;
+        if (!seen.contains(v)) seen.add(v);
+        Tap t = TAPS.get(v);
         if (t == null || t.front == null) {
             if (tapLogs < 4) {
                 tapLogs++;
-                debug("no copy of the video yet (it is a hole in the backdrop): " + sv.getWidth() + "x" + sv.getHeight()
-                        + " surfaceValid=" + sv.getHolder().getSurface().isValid());
+                debug("no copy of the video yet (it is a hole in the backdrop): " + kind(v) + " " + v.getWidth() + "x"
+                        + v.getHeight());
             }
             return;
         }
         if (tapLogs < 4) {
             tapLogs++;
-            debug("copy of the video drawn into the backdrop: copy " + t.front.getWidth() + "x" + t.front.getHeight()
-                    + " into " + sv.getWidth() + "x" + sv.getHeight());
+            debug("copy of the video drawn into the backdrop: " + kind(v) + " copy " + t.front.getWidth() + "x"
+                    + t.front.getHeight() + " into " + v.getWidth() + "x" + v.getHeight());
         }
+        // Only where the video can be seen: one that is scrolled half out of its list, or cropped by a parent, must
+        // not paint over what is next to it.
+        if (!v.getGlobalVisibleRect(visible)) return;
+        visible.offset(-hostLoc[0], -hostLoc[1]);
         int save = c.save();
+        c.clipRect(visible);
         c.translate(dx, dy);
-        dst.set(0, 0, sv.getWidth(), sv.getHeight());
+        if (v instanceof TextureView) {
+            // setTransform (a crop or a scale of the picture) is part of how a TextureView looks, but getBitmap ignores it
+            ((TextureView) v).getTransform(tvMatrix);
+            c.concat(tvMatrix);
+        }
+        dst.set(0, 0, v.getWidth(), v.getHeight());
         c.drawBitmap(t.front, null, dst, bitmapPaint);
         c.restoreToCount(save);
+    }
+
+    private static String kind(View v) {
+        return (v instanceof TextureView ? "TextureView " : "SurfaceView ") + v.getClass().getName();
     }
 
     private void scheduleRetry(long delayMs) {
@@ -669,61 +753,165 @@ public final class LiquidGlassDrawable extends Drawable {
         handler.postDelayed(retry, Math.max(1, delayMs));
     }
 
-    /** Asks for a fresh copy of every video surface that was under the glass, at most about 30 times a second. */
+    /** A copy that failed or came back black: try again soon, and after many in a row only now and then. */
+    private void failed(View v, Tap t, String why) {
+        t.failures++;
+        if (t.failures == GIVE_UP_AFTER) {
+            debug("no usable copy of " + kind(v) + " after " + GIVE_UP_AFTER + " tries (" + why
+                    + "): it stays a hole, trying again every " + SLOW_GAP_MS + " ms");
+        }
+        scheduleRetry(t.failures >= GIVE_UP_AFTER ? SLOW_GAP_MS : 250);
+    }
+
+    /** A good copy: it becomes the one that is painted, and the window draws once more so the glass shows it. */
+    private void accept(Tap t, int hash) {
+        t.failures = 0;
+        if (hash == t.lastHash) {
+            t.same++;
+        } else {
+            t.same = 0;
+            t.lastHash = hash;
+        }
+        Bitmap done = t.back;
+        t.back = t.front;
+        t.front = done;
+        if (t.same >= IDLE_AFTER) {
+            scheduleRetry(IDLE_GAP_MS); // a paused video: look again now and then, and do not redraw until it moves
+        } else {
+            invalidateUsers(t); // the video moved on without the window drawing: draw it now
+        }
+    }
+
+    /** Draws every glass that has the video under it (not only the one that asked for the copy), and forgets stale ones. */
+    private static void invalidateUsers(Tap t) {
+        long now = android.os.SystemClock.uptimeMillis();
+        Iterator<Map.Entry<LiquidGlassDrawable, Long>> it = t.users.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<LiquidGlassDrawable, Long> e = it.next();
+            LiquidGlassDrawable d = e.getKey();
+            if (d == null || now - e.getValue() > USER_TTL_MS) {
+                it.remove();
+            } else if (!d.broken && d.host.isShown()) {
+                d.host.postInvalidateOnAnimation();
+            }
+        }
+    }
+
+    /** Asks for a fresh copy of every video view that was under the glass, at most about 30 times a second. */
     private void requestCopies() {
         if (seen.isEmpty()) return;
         long now = android.os.SystemClock.uptimeMillis();
         for (int i = 0; i < seen.size(); i++) {
-            SurfaceView sv = seen.get(i);
+            View v = seen.get(i);
+            Tap t = null;
             try {
-                Tap t = taps.get(sv);
+                t = TAPS.get(v);
                 if (t == null) {
                     t = new Tap();
-                    taps.put(sv, t);
+                    TAPS.put(v, t);
                 }
+                t.users.put(this, now);
                 if (t.pending) continue;
+                long gap = t.failures >= GIVE_UP_AFTER ? SLOW_GAP_MS
+                        : t.same >= IDLE_AFTER ? IDLE_GAP_MS
+                        : v instanceof TextureView ? TEXTURE_GAP_MS : COPY_GAP_MS;
                 long since = now - t.requested;
-                if (since < COPY_GAP_MS) {
-                    scheduleRetry(COPY_GAP_MS - since); // a video can change without the window drawing
+                if (since < gap) {
+                    scheduleRetry(gap - since); // a video can change without the window drawing
                     continue;
                 }
-                if (sv.getWidth() <= 0 || sv.getHeight() <= 0 || !sv.getHolder().getSurface().isValid()) continue;
-                int bw = Math.max(16, Math.min(COPY_MAX_PX, sv.getWidth() / 4));
-                int bh = Math.max(16, Math.round(sv.getHeight() * (bw / (float) sv.getWidth())));
-                if (t.back == null || t.back.getWidth() != bw || t.back.getHeight() != bh) {
-                    t.back = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                if (v instanceof TextureView) {
+                    if (drawing) {
+                        scheduleRetry(1); // the pre-draw of the next frame does it
+                        continue;
+                    }
+                    copyTexture((TextureView) v, t, now);
+                } else if (v instanceof SurfaceView) {
+                    copySurface((SurfaceView) v, t, now);
                 }
-                t.pending = true;
-                t.requested = now;
-                final Tap tap = t;
-                PixelCopy.request(sv, t.back, result -> {
-                    tap.pending = false;
-                    if (broken) return;
-                    int lum = result == PixelCopy.SUCCESS ? sampleBrightness(tap.back) : -1;
-                    if (copyLogs < 8 && (result != PixelCopy.SUCCESS || copyLogs < 4)) {
-                        copyLogs++;
-                        debug("PixelCopy result=" + result + " (0 is success) brightness=" + lum + " of 255, copy "
-                                + tap.back.getWidth() + "x" + tap.back.getHeight());
-                    }
-                    if (result != PixelCopy.SUCCESS) {
-                        scheduleRetry(250);
-                        return;
-                    }
-                    if (lum >= 0 && lum <= 2) {
-                        // an all black copy is no picture: leave it out, so the glass lets the real video show through
-                        scheduleRetry(250);
-                        return;
-                    }
-                    Bitmap done = tap.back;
-                    tap.back = tap.front;
-                    tap.front = done;
-                    // the video moved on without the window drawing: draw it now
-                    host.postInvalidateOnAnimation();
-                }, handler);
-            } catch (Throwable ignored) {
-                // no surface to copy right now
+            } catch (Throwable e) {
+                // a request that threw is not a request in flight: without this the view would never be copied again
+                if (t != null) {
+                    t.pending = false;
+                    failed(v, t, "threw " + e);
+                }
             }
         }
         seen.clear();
+    }
+
+    private void copySurface(SurfaceView sv, Tap t, long now) {
+        if (sv.getWidth() <= 0 || sv.getHeight() <= 0 || !sv.getHolder().getSurface().isValid()) {
+            scheduleRetry(250); // no surface right now (it is not made yet, or it was thrown away)
+            return;
+        }
+        int bw = Math.max(16, Math.min(COPY_MAX_PX, sv.getWidth() / 4));
+        int bh = Math.max(16, Math.round(sv.getHeight() * (bw / (float) sv.getWidth())));
+        if (t.back == null || t.back.getWidth() != bw || t.back.getHeight() != bh) {
+            t.back = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        }
+        t.pending = true;
+        t.requested = now;
+        final Tap tap = t;
+        PixelCopy.request(sv, t.back, result -> onSurfaceCopied(sv, tap, result), handler);
+    }
+
+    private void onSurfaceCopied(SurfaceView sv, Tap tap, int result) {
+        tap.pending = false;
+        if (broken) return;
+        int lum = -1;
+        if (result == PixelCopy.SUCCESS) {
+            sample(tap.back);
+            lum = samplePeak;
+        }
+        if (copyLogs < 8 && (result != PixelCopy.SUCCESS || copyLogs < 4)) {
+            copyLogs++;
+            debug("PixelCopy of " + sv.getClass().getName() + " result=" + result + " (0 is success) peak brightness="
+                    + lum + " of 255, copy " + tap.back.getWidth() + "x" + tap.back.getHeight());
+        }
+        if (result != PixelCopy.SUCCESS) {
+            failed(sv, tap, "PixelCopy result " + result);
+            return;
+        }
+        if (lum >= 0 && lum <= BLACK_PEAK) {
+            // an all black copy is no picture: leave it out, so the glass lets the real video show through
+            failed(sv, tap, "black copy");
+            return;
+        }
+        accept(tap, sampleHash);
+    }
+
+    /**
+     * TextureView.getBitmap reads the picture back on the spot, so it is done small and not as often as a SurfaceView.
+     * The recording is not trusted to have the TextureView in it (it can come out blank under a blur): this copy is
+     * painted over it.
+     */
+    private void copyTexture(TextureView tv, Tap t, long now) {
+        if (!tv.isAvailable() || tv.getWidth() <= 0 || tv.getHeight() <= 0) {
+            scheduleRetry(250); // its surface texture is not there yet
+            return;
+        }
+        int bw = Math.max(16, Math.min(TEXTURE_MAX_PX, tv.getWidth() / 4));
+        int bh = Math.max(16, Math.round(tv.getHeight() * (bw / (float) tv.getWidth())));
+        if (t.back == null || t.back.getWidth() != bw || t.back.getHeight() != bh) {
+            t.back = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        }
+        t.requested = now;
+        Bitmap got = tv.getBitmap(t.back);
+        int lum = -1;
+        if (got != null) {
+            sample(t.back);
+            lum = samplePeak;
+        }
+        if (copyLogs < 8 && (lum < 0 || lum <= BLACK_PEAK || copyLogs < 4)) {
+            copyLogs++;
+            debug("getBitmap of " + tv.getClass().getName() + " peak brightness=" + lum + " of 255, copy "
+                    + t.back.getWidth() + "x" + t.back.getHeight());
+        }
+        if (lum < 0 || lum <= BLACK_PEAK) {
+            failed(tv, t, "black or empty copy");
+            return;
+        }
+        accept(t, sampleHash);
     }
 }
