@@ -54,8 +54,9 @@ import app.morphe.extension.shared.Logger;
  * back, the copies fade out, so the real buttons take over without a jump.
  *
  * <p>"Gone from view" is judged without knowing how Instagram hides the header: slid or pushed out of the screen,
- * made invisible or collapsed, faded out, or taken out of the layout. In every case the feed itself has to be on
- * screen, and the place the header lived in has to be on screen too, so nothing floats over another tab.
+ * made invisible or collapsed, faded out, or taken out of the layout. In every case the home screen has to be on
+ * screen, so nothing floats over another tab. That is asked of the feed's own list (found while the header is at
+ * rest), not of the header or the views above it: Instagram may hide one of those to hide the header.
  *
  * <p>A copy is only a stand-in: it shows the same icon (and a red dot when the real button has a badge), and a tap on
  * it taps the real button, so whatever Instagram does for that button happens as usual. The copies are liquid glass
@@ -92,6 +93,10 @@ final class FloatingHomeActionButtons {
     private static final long FADE_MS = 140L;
     private static final long REFRESH_GAP_MS = 250L;
     private static final long RESCAN_GAP_MS = 400L;
+    private static final long LIST_RESCAN_MS = 2000L;
+    private static final int LIST_MAX_NODES = 2500;
+    private static final int LIST_MAX_DEPTH = 16;
+    private static final int OFF_SCREEN_LOG_MAX = 4;
     private static final int BADGE_RED = 0xFFFF3040;
     private static final int BADGE_MAX_DP = 28;
 
@@ -163,16 +168,19 @@ final class FloatingHomeActionButtons {
         private final Rect rect = new Rect();
         private final Rect feedRect = new Rect();
         private WeakReference<ViewGroup> container = new WeakReference<>(null);
-        // The screen the header belongs to, and the view right above the header: it is still there
-        // (and still shown) when the header alone is hidden or taken out.
+        // The screen the header belongs to.
         private WeakReference<View> scope = new WeakReference<>(null);
-        private WeakReference<View> headerParent = new WeakReference<>(null);
+        // The feed's own list: it is not part of the header, so it tells whether the home screen is on screen even
+        // when Instagram hides the header by hiding a view that the header and the feed screen both sit under.
+        private WeakReference<View> list = new WeakReference<>(null);
         private WeakReference<ViewGroup> host = new WeakReference<>(null);
         private ViewTreeObserver observer;
         private int failures;
         private int state = -1;
         private int emptyScans;
         private long lastScan;
+        private long lastListScan;
+        private int offScreenLogs;
         private long lastRefresh;
         private long lastStateLog;
 
@@ -184,7 +192,7 @@ final class FloatingHomeActionButtons {
                 // A new window: the old copies belong to one that is gone.
                 clearEntries();
                 scope = new WeakReference<>(null);
-                headerParent = new WeakReference<>(null);
+                list = new WeakReference<>(null);
                 host = new WeakReference<>(null);
                 observer = null;
                 if (vto.isAlive()) {
@@ -250,8 +258,15 @@ final class FloatingHomeActionButtons {
                 }
                 View feed = scopeOf(header);
                 if (feed != null) scope = new WeakReference<>(feed);
-                ViewParent parent = header.getParent();
-                headerParent = new WeakReference<>(parent instanceof View ? (View) parent : null);
+                View known = list.get();
+                if (known == null || !known.isAttachedToWindow() || now - lastListScan > LIST_RESCAN_MS) {
+                    lastListScan = now;
+                    View found = findFeedList(header);
+                    if (found != null && found != known) {
+                        list = new WeakReference<>(found);
+                        debug("feed list: " + describe(found));
+                    }
+                }
                 hide();
                 setState(S_REST, numbers);
                 return;
@@ -270,9 +285,16 @@ final class FloatingHomeActionButtons {
                 setState(S_NO_BUTTONS, numbers);
                 return;
             }
-            View above = headerParent.get();
-            if (!onScreen(feed) || above == null || !above.isAttachedToWindow() || !above.isShown()) {
+            // Is the home screen itself on screen? The header is hidden now, so it (and, depending on how Instagram
+            // hides it, the views it sits under) can not be asked. The feed's list can.
+            StringBuilder why = new StringBuilder();
+            if (!homeOnScreen(feed, why)) {
                 hide();
+                if (state != S_OFF_SCREEN && offScreenLogs < OFF_SCREEN_LOG_MAX) {
+                    offScreenLogs++;
+                    debug("off-screen because: " + why);
+                    debug(chain(header != null ? header : feed));
+                }
                 setState(S_OFF_SCREEN, numbers);
                 return;
             }
@@ -289,7 +311,7 @@ final class FloatingHomeActionButtons {
             setState(S_FLOATING, numbers);
             boolean refresh = now - lastRefresh > REFRESH_GAP_MS;
             if (refresh) lastRefresh = now;
-            update(feed, refresh);
+            update(hostStart(feed), refresh);
         }
 
         private void setState(int next, String numbers) {
@@ -335,7 +357,11 @@ final class FloatingHomeActionButtons {
             for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
                 Entry entry = it.next();
                 View source = entry.source.get();
-                if (source == null || !found.contains(source)) {
+                // A button that is only not found (Instagram fades the bar before it hides it) is kept: the
+                // header would otherwise be hidden with nothing left to float.
+                boolean gone = source == null || !source.isAttachedToWindow()
+                        || source.getVisibility() != View.VISIBLE;
+                if (gone || (!found.isEmpty() && !found.contains(source))) {
                     entry.discard();
                     it.remove();
                     changed = true;
@@ -386,7 +412,7 @@ final class FloatingHomeActionButtons {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
                 View child = group.getChildAt(i);
-                if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0f) continue;
+                if (child.getVisibility() != View.VISIBLE) continue;
                 if (isButton(child, density)) {
                     int[] position = new int[2];
                     child.getLocationOnScreen(position);
@@ -462,14 +488,96 @@ final class FloatingHomeActionButtons {
 
         // Tab pages stay attached and VISIBLE while swiped out of view, so isShown() alone can't tell.
         private boolean onScreen(View view) {
-            return view.isShown()
+            return view.isAttachedToWindow() && view.isShown()
                     && view.getGlobalVisibleRect(feedRect)
                     && feedRect.width() * 2 > view.getWidth();
         }
 
+        /**
+         * Whether the home screen is on screen while its header is hidden. The feed's list decides when it is
+         * known: it is not part of the header, so it is shown whatever view Instagram hides to get rid of the
+         * header. Without a list, the screen view is asked, as before.
+         */
+        private boolean homeOnScreen(View feed, StringBuilder why) {
+            View known = list.get();
+            if (known != null && known.isAttachedToWindow()) {
+                if (onScreen(known)) return true;
+                why.append("feed list not on screen: ").append(describe(known))
+                        .append(" shown=").append(known.isShown());
+                return false;
+            }
+            if (onScreen(feed)) return true;
+            why.append("no feed list known and the screen view is not on screen: ").append(describe(feed))
+                    .append(" shown=").append(feed.isShown());
+            return false;
+        }
+
+        /**
+         * The biggest list that is on screen and not inside the header: the home feed, found while the header is
+         * at rest (so the home tab is the one being shown).
+         */
+        private View findFeedList(View header) {
+            View root = header.getRootView();
+            int rootWidth = root.getWidth();
+            int rootHeight = root.getHeight();
+            if (rootWidth <= 0 || rootHeight <= 0) return null;
+            View[] best = new View[1];
+            long[] bestArea = new long[1];
+            int[] nodes = new int[1];
+            findList(root, header, rootWidth, rootHeight, best, bestArea, nodes, 0);
+            return best[0];
+        }
+
+        private void findList(View view, View header, int rootWidth, int rootHeight, View[] best, long[] bestArea,
+                              int[] nodes, int depth) {
+            if (view == header || depth > LIST_MAX_DEPTH || nodes[0]++ > LIST_MAX_NODES) return;
+            if (view.getVisibility() != View.VISIBLE) return;
+            if (isList(view) && view.getWidth() * 10 >= rootWidth * 9 && view.getHeight() * 10 >= rootHeight * 4
+                    && view.getGlobalVisibleRect(rect)) {
+                long area = (long) rect.width() * rect.height();
+                if (rect.width() * 10 >= rootWidth * 9 && rect.height() * 10 >= rootHeight * 4 && area > bestArea[0]) {
+                    best[0] = view;
+                    bestArea[0] = area;
+                }
+            }
+            if (!(view instanceof ViewGroup)) return;
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                findList(group.getChildAt(i), header, rootWidth, rootHeight, best, bestArea, nodes, depth + 1);
+            }
+        }
+
+        /**
+         * A scrolling list: by class name (RecyclerView, ListView), or any big view that can scroll up or down, so a
+         * renamed class is still found.
+         */
+        private static boolean isList(View view) {
+            for (Class<?> c = view.getClass(); c != null && c != View.class; c = c.getSuperclass()) {
+                String name = c.getName();
+                if (name.endsWith("RecyclerView") || name.equals("android.widget.AbsListView")) return true;
+            }
+            return view instanceof ViewGroup && (view.canScrollVertically(1) || view.canScrollVertically(-1));
+        }
+
+        /** Where to start looking for a view to hold the copies: the screen view's parent, or a shown ancestor. */
+        private static View hostStart(View feed) {
+            if (feed.isAttachedToWindow() && feed.isShown()) {
+                ViewParent parent = feed.getParent();
+                return parent instanceof View ? (View) parent : feed;
+            }
+            // The screen view is hidden along with the header: start from the nearest ancestor that is still shown.
+            ViewParent parent = feed.getParent();
+            while (parent instanceof View) {
+                View view = (View) parent;
+                if (view.isAttachedToWindow() && view.isShown()) return view;
+                parent = parent.getParent();
+            }
+            return feed;
+        }
+
         // -------------------------------------------------------------------------------------------- showing the copies
 
-        private void update(View feed, boolean refresh) {
+        private void update(View from, boolean refresh) {
             for (Entry entry : entries) {
                 View source = entry.source.get();
                 if (source == null) {
@@ -479,8 +587,8 @@ final class FloatingHomeActionButtons {
 
                 boolean fresh = false;
                 if (entry.mirror == null) {
-                    Mirror created = new Mirror(feed.getContext(), entry.source);
-                    if (!addToHost(created, feed)) {
+                    Mirror created = new Mirror(from.getContext(), entry.source);
+                    if (!addToHost(created, from)) {
                         debug("no place to put the floating copy of " + describe(source));
                         continue;
                     }
@@ -490,7 +598,7 @@ final class FloatingHomeActionButtons {
                 Mirror mirror = entry.mirror;
                 if (mirror.getParent() == null) {
                     // The host let go of it (a screen rebuilt its layout): put it back, or drop it.
-                    if (!addToHost(mirror, feed)) {
+                    if (!addToHost(mirror, from)) {
                         entry.discard();
                         continue;
                     }
@@ -506,21 +614,23 @@ final class FloatingHomeActionButtons {
             }
         }
 
-        private boolean addToHost(Mirror mirror, View feed) {
+        private boolean addToHost(Mirror mirror, View from) {
             ViewGroup cached = host.get();
-            if (cached != null && cached.isAttachedToWindow() && tryAdd(cached, mirror)) return true;
+            if (cached != null && cached.isAttachedToWindow() && cached.isShown() && tryAdd(cached, mirror)) {
+                return true;
+            }
 
-            ViewParent candidate = feed.getParent();
+            ViewParent candidate = from;
             while (candidate instanceof View) {
                 View view = (View) candidate;
                 candidate = candidate.getParent();
-                if (!canHostOverlay(view)) continue;
+                if (!canHostOverlay(view) || !view.isShown()) continue;
                 if (tryAdd((ViewGroup) view, mirror)) {
                     host = new WeakReference<>((ViewGroup) view);
                     return true;
                 }
             }
-            View content = feed.getRootView().findViewById(android.R.id.content);
+            View content = from.getRootView().findViewById(android.R.id.content);
             if (content instanceof FrameLayout && tryAdd((ViewGroup) content, mirror)) {
                 host = new WeakReference<>((ViewGroup) content);
                 return true;
@@ -581,6 +691,24 @@ final class FloatingHomeActionButtons {
         }
         return v.getClass().getSimpleName() + (name != null ? " #" + name : "")
                 + " " + v.getWidth() + "x" + v.getHeight() + (v.isClickable() ? " clickable" : "");
+    }
+
+    /** The views from this one up to the window, with what hides them: shows which one Instagram hides. */
+    private static String chain(View start) {
+        StringBuilder sb = new StringBuilder("chain up from the header:");
+        ViewParent parent = start;
+        int steps = 0;
+        while (parent instanceof View && steps++ < 14) {
+            View v = (View) parent;
+            sb.append("\n    ").append(describe(v))
+                    .append(" vis=").append(v.getVisibility() == View.VISIBLE ? "V"
+                            : v.getVisibility() == View.INVISIBLE ? "INVISIBLE" : "GONE")
+                    .append(" alpha=").append(v.getAlpha())
+                    .append(" ty=").append(v.getTranslationY())
+                    .append(" attached=").append(v.isAttachedToWindow());
+            parent = parent.getParent();
+        }
+        return sb.toString();
     }
 
     private static void dumpView(View v, int depth, StringBuilder sb, int[] lines) {
