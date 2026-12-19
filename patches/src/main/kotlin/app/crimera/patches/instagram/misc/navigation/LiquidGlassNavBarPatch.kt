@@ -28,7 +28,8 @@ val liquidGlassNavBarPatch =
         name = "Liquid glass navigation bar",
         description =
             "Makes the bottom navigation bar liquid glass: it blurs and bends what is behind it, with lit edges " +
-                "(the glass engine of Aula control). Full effect on Android 13+, blur only on Android 12.",
+                "(the glass engine of Aula control). The floating settings button on the profile becomes glass too. " +
+                "Full effect on Android 13+, blur only on Android 12.",
         default = true,
     ) {
         dependsOn(settingsPatch)

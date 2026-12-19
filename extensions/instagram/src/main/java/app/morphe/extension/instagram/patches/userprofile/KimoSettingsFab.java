@@ -11,12 +11,14 @@ import static app.morphe.extension.instagram.utils.IgStr.str;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Outline;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
@@ -27,6 +29,7 @@ import android.widget.ScrollView;
 import java.lang.ref.WeakReference;
 
 import app.morphe.extension.instagram.constants.UI;
+import app.morphe.extension.instagram.patches.navigation.glass.LiquidGlassDrawable;
 import app.morphe.extension.instagram.settings.preference.fragments.FragmentHook;
 import app.morphe.extension.instagram.utils.Pref;
 import app.morphe.extension.shared.Logger;
@@ -40,16 +43,32 @@ import app.morphe.extension.shared.ResourceUtils;
  * The header is a list row that gets recycled when it scrolls away, and a button tied to it would
  * disappear with it. Showing and hiding follows the profile screen instead, so the button stays
  * while the profile scrolls and goes away when the person switches tab.
+ *
+ * <p>With the liquid glass switch on, the button is a round piece of liquid glass (the same
+ * {@link LiquidGlassDrawable} the bottom bar uses): it blurs and bends the profile behind it and has
+ * a lit rim. With the switch off it is the plain themed circle it always was.
  */
 public final class KimoSettingsFab {
     private static final int SIZE_DP = 52;
     private static final int ICON_PADDING_DP = 14;
     private static final int ELEVATION_DP = 6;
+    // Glass is see-through, so its shadow is soft and sits around it, not behind it.
+    private static final int GLASS_ELEVATION_DP = 8;
+    private static final float GLASS_SHADOW_ALPHA = 0.3f;
     private static final int EDGE_DP = 16;
     // Used when Instagram's bottom tab bar can't be found, to stay clear of a floating tab bar.
     private static final int UNKNOWN_TAB_BAR_DP = 96;
     // Tried in order. A single tab button is enough, its parent is taken as the bar.
     private static final String[] TAB_BAR_IDS = {"tab_bar", "profile_tab", "feed_tab"};
+
+    // An oval outline with a low alpha: the shadow is clipped out under the glass and only shows around it.
+    private static final ViewOutlineProvider GLASS_OUTLINE = new ViewOutlineProvider() {
+        @Override
+        public void getOutline(View view, Outline outline) {
+            outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            outline.setAlpha(GLASS_SHADOW_ALPHA);
+        }
+    };
 
     private KimoSettingsFab() {
     }
@@ -205,15 +224,42 @@ public final class KimoSettingsFab {
         return fab;
     }
 
-    // Colours are read each time so a light/dark switch is picked up.
-    private static void applyStyle(ImageView fab) {
+    // Read each time, so a light/dark switch and the liquid glass switch are picked up.
+    private static void applyStyle(Fab fab) {
+        if (Pref.liquidGlassNavBar()) {
+            applyGlass(fab);
+        } else {
+            fab.releaseGlass();
+            applyFlat(fab);
+        }
+        // The icon sits in the middle of the circle: the padding is the same on every side.
+        UI.setThemedIcon(fab, UI.DRAWABLE_GEAR_ICON);
+    }
+
+    /** Round liquid glass. The drawable is kept on the button, so it is not rebuilt on every call. */
+    private static void applyGlass(Fab fab) {
+        boolean dark = UI.isDarkMode();
+        if (fab.glass == null || fab.glassDark != dark) {
+            fab.releaseGlass();
+            // A radius below zero makes it a pill, which on a square view is a circle.
+            fab.glass = new LiquidGlassDrawable(fab, dark, -1f, false);
+            fab.glassDark = dark;
+        }
+        if (fab.getBackground() != fab.glass) fab.setBackground(fab.glass);
+        if (fab.getOutlineProvider() != GLASS_OUTLINE) fab.setOutlineProvider(GLASS_OUTLINE);
+        fab.setElevation(dp(fab.getContext(), GLASS_ELEVATION_DP));
+    }
+
+    /** The plain themed circle, used when liquid glass is off. */
+    private static void applyFlat(Fab fab) {
         GradientDrawable background = new GradientDrawable();
         background.setShape(GradientDrawable.OVAL);
         background.setColor(UI.getThemedColour("igds_color_secondary_background"));
         background.setStroke(Math.max(1, dp(fab.getContext(), 1)),
                 UI.getThemedColour("igds_color_separator"));
         fab.setBackground(background);
-        UI.setThemedIcon(fab, UI.DRAWABLE_GEAR_ICON);
+        fab.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+        fab.setElevation(dp(fab.getContext(), ELEVATION_DP));
     }
 
     private static int dp(Context context, int value) {
@@ -315,9 +361,18 @@ public final class KimoSettingsFab {
         private WeakReference<View> scope = new WeakReference<>(null);
         private WeakReference<View> tabBar = new WeakReference<>(null);
         private ObjectAnimator pulse;
+        // The liquid glass background, kept so it is made once and let go of when the switch goes off.
+        private LiquidGlassDrawable glass;
+        private boolean glassDark;
 
         Fab(Context context) {
             super(context);
+        }
+
+        void releaseGlass() {
+            if (glass == null) return;
+            glass.release();
+            glass = null;
         }
 
         void setScope(View view) {
