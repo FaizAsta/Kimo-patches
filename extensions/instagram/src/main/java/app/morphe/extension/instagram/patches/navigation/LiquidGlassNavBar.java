@@ -11,6 +11,7 @@ import android.app.Application;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -176,6 +177,7 @@ public final class LiquidGlassNavBar {
                         host.setBackground(glass);
                     }
                     keepPlatesClear();
+                    if (host instanceof ViewGroup) collectPlates(host, (ViewGroup) host, 0);
                     return;
                 }
                 release(); // the bar was thrown away and built again: find the new one
@@ -216,15 +218,30 @@ public final class LiquidGlassNavBar {
          */
         private void clearPlates(View bar) {
             if (!(bar instanceof ViewGroup)) return;
-            ViewGroup group = (ViewGroup) bar;
+            collectPlates(bar, (ViewGroup) bar, 0);
+        }
+
+        /**
+         * Looks for a solid fill that covers the bar, at any depth of its views: a plain view with any background, or a
+         * view group with a plain colour or shape background (a ripple or a state list is left alone). Instagram can
+         * put one back when a video starts to play under the bar, and then it sits over the glass as a solid bar.
+         */
+        private void collectPlates(View bar, ViewGroup group, int depth) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 View c = group.getChildAt(i);
                 Drawable bg = c.getBackground();
-                if (bg == null || c instanceof ViewGroup) continue;
-                if (c.getWidth() < bar.getWidth() * 0.9f || c.getHeight() < bar.getHeight() * 0.9f) continue;
-                plates.add(c);
-                plateBackgrounds.add(bg);
-                c.setBackground(null);
+                boolean full = c.getWidth() >= bar.getWidth() * 0.9f && c.getHeight() >= bar.getHeight() * 0.9f;
+                boolean solid = bg != null && (!(c instanceof ViewGroup)
+                        || bg instanceof ColorDrawable || bg instanceof GradientDrawable);
+                if (full && solid) {
+                    if (!plates.contains(c)) {
+                        plates.add(c);
+                        plateBackgrounds.add(bg);
+                        c.setBackground(null);
+                    }
+                } else if (c instanceof ViewGroup && depth < 4) {
+                    collectPlates(bar, (ViewGroup) c, depth + 1);
+                }
             }
         }
 

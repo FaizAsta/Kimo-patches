@@ -38,7 +38,7 @@ public final class GlassMath {
      * Aula's "Rim" setting as a share (1 = 100%, the default; 0 = no white rim). It is the thickness of the white rim:
      * how deep the rim colours reach, and where the crisp line and the soft glow sit and how wide they are.
      */
-    public static final float RIM_K = 0.10f;
+    public static final float RIM_K = 0f;
 
     /** The widest frost any surface gets (glass-engine27.js LIMIT_BLUR). */
     public static final float LIMIT_BLUR_DP = 18f;

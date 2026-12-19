@@ -42,8 +42,8 @@ public class GlassMathTest {
     }
 
     @Test
-    public void whiteRimIsTenPercent() {
-        assertEquals(0.10f, GlassMath.RIM_K, EPS);
+    public void whiteRimIsOff() {
+        assertEquals(0f, GlassMath.RIM_K, EPS);
     }
 
     @Test

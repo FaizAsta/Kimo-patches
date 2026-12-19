@@ -18,7 +18,10 @@ import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -360,7 +363,7 @@ public final class LiquidGlassDrawable extends Drawable {
         shader.setFloatUniform("uRimK", GlassMath.RIM_K);
         shader.setFloatUniform("uDpr", density);
         shader.setFloatUniform("uDark", dark ? 0.3f : 0.22f);
-        shader.setFloatUniform("uHi", 1f);
+        shader.setFloatUniform("uHi", 0f);   // no white highlights: the white rim is off
         shader.setFloatUniform("uSat", SATURATION);
         int tint = dark ? TINT_DARK : TINT_LIGHT;
         float a = dark ? TINT_DARK_ALPHA : TINT_LIGHT_ALPHA;
@@ -505,25 +508,118 @@ public final class LiquidGlassDrawable extends Drawable {
     // ------------------------------------------------------------------------------------------------ video
 
     private void collectMedia(View v, int depth, ArrayList<SurfaceView> out) {
-        if (depth > 14 || v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return;
+        // Feed posts are nested deep (a list, a post, several wrappers, the player): a shallow limit missed the video
+        if (depth > 120 || v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return;
         if (v instanceof SurfaceView) {
             out.add((SurfaceView) v);
-            report(v, "SurfaceView");
+            report(v, "SurfaceView", depth);
         } else if (v instanceof TextureView) {
-            report(v, "TextureView");
+            report(v, "TextureView", depth);
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) collectMedia(g.getChildAt(i), depth + 1, out);
         }
     }
 
+    private static final String DEBUG_FILE = "liquid_glass_debug.txt";
+    private static int debugLines;
+    private static int copyLogs;
+    private static int tapLogs;
+    private static boolean barDumped;
+
+    /** Appends a line to Downloads/Kimo/liquid_glass_debug.txt (at most 80 writes per run, so it can never grow big). */
+    private static void debug(String line) {
+        if (debugLines >= 80) return;
+        debugLines++;
+        KimoUtils.logger("LiquidGlass: " + line);
+        KimoUtils.kimoWriteFile(DEBUG_FILE, line + "\n", true);
+    }
+
     /** Leaves a line in Downloads/Kimo/liquid_glass_debug.txt the first time each kind of video view is under the glass. */
-    private void report(View v, String kind) {
+    private void report(View v, String kind, int depth) {
         if (REPORTED_MEDIA.size() >= 12) return;
         String key = kind + " " + v.getClass().getName();
         if (!REPORTED_MEDIA.add(key)) return;
-        KimoUtils.logger("LiquidGlass: " + key + " under the glass");
-        KimoUtils.kimoWriteFile("liquid_glass_debug.txt", "under the glass: " + key + "\n", true);
+        debug("under the glass: " + key + " depth=" + depth + " size=" + v.getWidth() + "x" + v.getHeight()
+                + " alpha=" + v.getAlpha());
+        dumpBar();
+    }
+
+    /** Once per run, with the first video under the glass: what the bar is made of, and what is drawn after it. */
+    private void dumpBar() {
+        if (barDumped) return;
+        barDumped = true;
+        try {
+            StringBuilder sb = new StringBuilder("bar tree (HOST is the view that has the glass):\n");
+            int[] lines = {0};
+            dumpView(host, 0, sb, lines, "HOST ");
+            ViewParent p = host.getParent();
+            if (p instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) p;
+                int index = g.indexOfChild(host);
+                sb.append("parent ").append(g.getClass().getName()).append(" children=").append(g.getChildCount())
+                        .append(" hostIndex=").append(index).append('\n');
+                for (int i = index + 1; i < g.getChildCount(); i++) dumpView(g.getChildAt(i), 1, sb, lines, "AFTER ");
+            }
+            debug(sb.toString().trim());
+        } catch (Throwable t) {
+            KimoUtils.logger(t);
+        }
+    }
+
+    private static void dumpView(View v, int depth, StringBuilder sb, int[] lines, String tag) {
+        if (lines[0] >= 90 || depth > 5) return;
+        lines[0]++;
+        for (int i = 0; i < depth; i++) sb.append("  ");
+        sb.append(tag).append(v.getClass().getName());
+        int id = v.getId();
+        if (id != View.NO_ID && (id >>> 24) != 0) {
+            try {
+                sb.append(" #").append(v.getResources().getResourceEntryName(id));
+            } catch (Throwable ignored) {
+            }
+        }
+        sb.append(' ').append(v.getWidth()).append('x').append(v.getHeight()).append(" a=").append(v.getAlpha());
+        if (v.getVisibility() != View.VISIBLE) sb.append(" NOT-VISIBLE");
+        Drawable bg = v.getBackground();
+        if (bg != null) sb.append(" bg=").append(describe(bg));
+        if (Build.VERSION.SDK_INT >= 23 && v.getForeground() != null) sb.append(" fg=").append(describe(v.getForeground()));
+        sb.append('\n');
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) dumpView(g.getChildAt(i), depth + 1, sb, lines, "");
+        }
+    }
+
+    private static String describe(Drawable d) {
+        String name = d.getClass().getSimpleName();
+        try {
+            if (d instanceof ColorDrawable) {
+                return name + String.format("(#%08X)", ((ColorDrawable) d).getColor());
+            }
+            if (d instanceof GradientDrawable && Build.VERSION.SDK_INT >= 24) {
+                ColorStateList c = ((GradientDrawable) d).getColor();
+                if (c != null) return name + String.format("(#%08X)", c.getDefaultColor());
+            }
+        } catch (Throwable ignored) {
+        }
+        return name;
+    }
+
+    /** Average brightness (0 to 255) of a 5 by 5 grid of points in the bitmap, or -1 if it cannot be read. */
+    private static int sampleBrightness(Bitmap b) {
+        try {
+            int sum = 0;
+            for (int yi = 0; yi < 5; yi++) {
+                for (int xi = 0; xi < 5; xi++) {
+                    int px = b.getPixel((b.getWidth() - 1) * xi / 4, (b.getHeight() - 1) * yi / 4);
+                    sum += (((px >> 16) & 0xFF) * 299 + ((px >> 8) & 0xFF) * 587 + (px & 0xFF) * 114) / 1000;
+                }
+            }
+            return sum / 25;
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     private void drawTap(Canvas c, SurfaceView sv, int w, int h) {
@@ -533,7 +629,19 @@ public final class LiquidGlassDrawable extends Drawable {
         if (dx >= w || dy >= h || dx + sv.getWidth() <= 0 || dy + sv.getHeight() <= 0) return;
         if (!seen.contains(sv)) seen.add(sv);
         Tap t = taps.get(sv);
-        if (t == null || t.front == null) return;
+        if (t == null || t.front == null) {
+            if (tapLogs < 4) {
+                tapLogs++;
+                debug("no copy of the video yet (it is a hole in the backdrop): " + sv.getWidth() + "x" + sv.getHeight()
+                        + " surfaceValid=" + sv.getHolder().getSurface().isValid());
+            }
+            return;
+        }
+        if (tapLogs < 4) {
+            tapLogs++;
+            debug("copy of the video drawn into the backdrop: copy " + t.front.getWidth() + "x" + t.front.getHeight()
+                    + " into " + sv.getWidth() + "x" + sv.getHeight());
+        }
         int save = c.save();
         c.translate(dx, dy);
         dst.set(0, 0, sv.getWidth(), sv.getHeight());
@@ -577,7 +685,18 @@ public final class LiquidGlassDrawable extends Drawable {
                 PixelCopy.request(sv, t.back, result -> {
                     tap.pending = false;
                     if (broken) return;
+                    int lum = result == PixelCopy.SUCCESS ? sampleBrightness(tap.back) : -1;
+                    if (copyLogs < 8 && (result != PixelCopy.SUCCESS || copyLogs < 4)) {
+                        copyLogs++;
+                        debug("PixelCopy result=" + result + " (0 is success) brightness=" + lum + " of 255, copy "
+                                + tap.back.getWidth() + "x" + tap.back.getHeight());
+                    }
                     if (result != PixelCopy.SUCCESS) {
+                        scheduleRetry(250);
+                        return;
+                    }
+                    if (lum >= 0 && lum <= 2) {
+                        // an all black copy is no picture: leave it out, so the glass lets the real video show through
                         scheduleRetry(250);
                         return;
                     }

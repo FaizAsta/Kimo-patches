@@ -62,6 +62,7 @@ public final class LiquidGlassShader {
             const float RIM_FLOOR = 0.2;
             const float BEVEL = 0.14;
             const float REACH_DP = 8.0;
+            const float HOLE_ALPHA = 0.55;  // how much of a tint-only glass covers what is really behind it
 
             float lens(float t) {
               float u = 1.0 - clamp(t, 0.0, 1.0);
@@ -73,12 +74,19 @@ public final class LiquidGlassShader {
               return h * tan(t1 - t2) * pow(u, FADE) / PEAK;
             }
 
-            float3 backdrop(float2 p) {
-              float3 c = content.eval(clamp(p, float2(0.5), uSize - 0.5)).rgb;
-              return mix(float3(dot(c, LUM)), c, uSat);
+            // x y z: the colour behind the glass, w: how much of it was recorded (0 = a hole, 1 = all of it).
+            // A video that is not in the recording (a surface that has no copy yet) is a hole. A hole gets the tint
+            // as its colour and a see-through glass, so the real video shows through instead of a solid dark bar.
+            float4 backdrop(float2 p) {
+              half4 s = content.eval(clamp(p, float2(0.5), uSize - 0.5));
+              float a = clamp(float(s.a), 0.0, 1.0);
+              float3 c = uTint.rgb;
+              if (a > 0.004) c = clamp(float3(s.rgb) / a, 0.0, 1.0);
+              c = mix(float3(dot(c, LUM)), c, uSat);
+              return float4(c, a);
             }
 
-            float3 shade(float2 p, float2 centre, float depth, float2 n) {
+            float4 shade(float2 p, float2 centre, float depth, float2 n) {
               float dpx = max(depth, 0.0);
               float dpt = dpx / uDpr;
               float t = dpx / uBezel;
@@ -93,16 +101,21 @@ public final class LiquidGlassShader {
                 slope = abs(uAmount * dprof / uBezel);
               }
               float3 o;
+              float cover;
               if (prof <= 0.0) {
-                o = backdrop(p);
+                float4 b0 = backdrop(p);
+                o = b0.rgb;
+                cover = b0.a;
               } else {
                 float2 d = -uAmount * prof * n;   // look from further in: the rim bends the picture inwards
-                o.r = backdrop(p + d * (1.0 + DISP)).r;
-                o.g = backdrop(p + d).g;
-                o.b = backdrop(p + d * (1.0 - DISP)).b;
+                float4 bR = backdrop(p + d * (1.0 + DISP));
+                float4 bG = backdrop(p + d);
+                float4 bB = backdrop(p + d * (1.0 - DISP));
+                o = float3(bR.r, bG.g, bB.b);
+                cover = bG.a;
               }
               // the colours of the rim: the picture's own colours along the edge, richer and brighter
-              float tt = clamp(1.0 - (dpt - 0.5) / uRimW, 0.0, 1.0);
+              float tt = clamp(1.0 - (dpt - 0.5) / max(uRimW, 0.001), 0.0, 1.0);
               float fade = tt * tt * (3.0 - 2.0 * tt);
               float lit = pow(max(dl, 0.0), 1.3);
               float back = 0.7 * pow(max(-dl, 0.0), 1.3);
@@ -126,7 +139,7 @@ public final class LiquidGlassShader {
               float glow = step(0.001, uRimK) * exp(-dpt / (rk * 3.2));
               o = mix(o, float3(1.0), clamp(line * sl * 0.9 * uHi, 0.0, 1.0));
               o += (float3(1.0) - o) * clamp(glow * sl * 0.16 * uHi, 0.0, 1.0);
-              return o;
+              return float4(o, cover);
             }
 
             half4 main(float2 fragCoord) {
@@ -153,13 +166,21 @@ public final class LiquidGlassShader {
               float depth = -sdf;
               float reach = max(uBezel, max(uRimW + 0.5, REACH_DP) * uDpr * max(uRimK, 1.0));
               float3 o;
+              float cover;
               if (depth > reach) {
-                o = mix(backdrop(fragCoord), uTint.rgb, uTint.a);
+                float4 b = backdrop(fragCoord);
+                o = mix(b.rgb, uTint.rgb, uTint.a);
+                cover = b.a;
               } else {
-                o = shade(fragCoord, hs, depth, n);
+                float4 sh = shade(fragCoord, hs, depth, n);
+                o = sh.rgb;
+                cover = sh.a;
               }
               o = clamp(o, 0.0, 1.0);
-              return half4(half3(o * cov), half(cov));
+              // Where the backdrop is all there the glass is solid (as before). Where it is missing the glass is only
+              // a tint, so what is really behind it (a playing video) shows through.
+              float alpha = cov * mix(HOLE_ALPHA, 1.0, cover);
+              return half4(half3(o * alpha), half(alpha));
             }
             """;
 }
