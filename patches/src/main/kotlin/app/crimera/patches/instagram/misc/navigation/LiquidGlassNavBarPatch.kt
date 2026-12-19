@@ -29,7 +29,8 @@ val liquidGlassNavBarPatch =
         description =
             "Makes the bottom navigation bar liquid glass: it blurs and bends what is behind it, with lit edges " +
                 "(the glass engine of Aula control). The floating settings button on the profile and the + and heart " +
-                "buttons of the home header become glass too. " +
+                "buttons of the home header become glass too, and so does the share sheet (its frame, search bar and " +
+                "buttons). " +
                 "Full effect on Android 13+, blur only on Android 12.",
         default = true,
     ) {

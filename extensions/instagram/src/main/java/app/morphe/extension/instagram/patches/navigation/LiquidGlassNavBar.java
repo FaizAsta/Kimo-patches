@@ -31,6 +31,7 @@ import java.util.WeakHashMap;
 
 import app.morphe.extension.crimera.KimoUtils;
 import app.morphe.extension.instagram.patches.navigation.glass.LiquidGlassDrawable;
+import app.morphe.extension.instagram.patches.sheet.LiquidGlassShareSheet;
 import app.morphe.extension.instagram.utils.Pref;
 
 /**
@@ -73,6 +74,8 @@ public final class LiquidGlassNavBar {
             if (!(app instanceof Application)) return;
             ((Application) app).registerActivityLifecycleCallbacks(new Callbacks());
             registered = true;
+            // the share sheet is found the same way (at run time, in the view tree) and follows the same switch
+            LiquidGlassShareSheet.init((Application) app);
         } catch (Throwable t) {
             KimoUtils.logger(t);
         }

@@ -318,7 +318,7 @@
     <string name="kimo_category_hide_navigation_buttons">Hide navigation buttons</string>
     <string name="kimo_category_navigation_tabs">Navigation bar</string>
     <string name="kimo_liquid_glass_nav_bar">Liquid glass navigation bar</string>
-    <string name="kimo_liquid_glass_nav_bar_desc">Blurs and bends what is behind the bottom bar, with lit edges. Also turns on Instagram\'s floating tab bar (unless you set it yourself in Flags), so there is always something behind the glass. The floating settings button on your profile and the + and heart buttons of the home header become glass too. Full effect on Android 13+, blur only on Android 12.</string>
+    <string name="kimo_liquid_glass_nav_bar_desc">Blurs and bends what is behind the bottom bar, with lit edges. Also turns on Instagram\'s floating tab bar (unless you set it yourself in Flags), so there is always something behind the glass. The floating settings button on your profile and the + and heart buttons of the home header become glass too, and so does the share sheet (its frame, search bar and buttons). Full effect on Android 13+, blur only on Android 12.</string>
     <string name="kimo_navigation_tabs_title">Show and reorder tabs</string>
     <string name="kimo_navigation_tabs_summary">Choose visible bottom tabs and drag to reorder them</string>
     <string name="kimo_navigation_startup_tab">App startup tab</string>
