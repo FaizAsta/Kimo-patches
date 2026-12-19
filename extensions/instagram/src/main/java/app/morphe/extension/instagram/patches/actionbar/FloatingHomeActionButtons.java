@@ -20,6 +20,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -35,8 +36,6 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 import app.morphe.extension.crimera.KimoUtils;
 import app.morphe.extension.instagram.constants.UI;
@@ -50,21 +49,30 @@ import app.morphe.extension.shared.Logger;
  * <p>Instagram hides the home header when the feed is scrolled down, and the "+", the heart and the icons Kimo adds
  * go with it. This watches that header (it is started from {@link ActionBarPatch#mainFeedActionBarButton}, which
  * already hands over the header's button container, so no new bytecode hook is needed). While the header is fully
- * shown it remembers where each of its buttons is. When the header has slid mostly out of view, a round floating
- * copy of every button fades in at the very same place, like the floating Kimo settings button on the profile. When
- * the header comes back, the copies fade out, so the real buttons take over without a jump.
+ * shown it remembers where each of its buttons is. When the header is gone from view, a round floating copy of every
+ * button fades in at the very same place, like the floating Kimo settings button on the profile. When the header comes
+ * back, the copies fade out, so the real buttons take over without a jump.
+ *
+ * <p>"Gone from view" is judged without knowing how Instagram hides the header: slid or pushed out of the screen,
+ * made invisible or collapsed, faded out, or taken out of the layout. In every case the feed itself has to be on
+ * screen, and the place the header lived in has to be on screen too, so nothing floats over another tab.
  *
  * <p>A copy is only a stand-in: it shows the same icon (and a red dot when the real button has a badge), and a tap on
- * it taps the real button, so whatever Instagram does for that button happens as usual. The copies are plain
- * liquid glass circles when the liquid glass switch is on, and the plain themed circle of the settings button when it
- * is off.
+ * it taps the real button, so whatever Instagram does for that button happens as usual. The copies are liquid glass
+ * circles when the liquid glass switch is on, and the plain themed circle of the settings button when it is off.
  *
- * <p>Which views are "buttons": visible, tappable, between {@value #MIN_DP} and {@value #MAX_DP} dp, about square, and
- * not in the middle of the header (that is the title / feed switcher). If anything unexpected is found (more than
- * {@value #MAX_BUTTONS} candidates, no icon, no place to put the copies) nothing is floated, the header just behaves as
- * before.
+ * <p>Which views are "buttons": visible, tappable (or holding something tappable), between {@value #MIN_DP} and
+ * {@value #MAX_DP} dp, about square, and not in the middle of the header (that is the title / feed switcher). If
+ * anything unexpected is found (more than {@value #MAX_BUTTONS} candidates, no icon, no place to put the copies)
+ * nothing is floated, the header just behaves as before.
+ *
+ * <p>What it sees and decides is written to Downloads/Kimo/{@value #DEBUG_FILE} (a few dozen lines at most per
+ * start of the app), so a version of Instagram that hides its header in some other way can be looked at.
  */
 final class FloatingHomeActionButtons {
+    private static final String DEBUG_FILE = "floating_header_debug.txt";
+    private static final int DEBUG_MAX_LINES = 90;
+
     private static final int SIZE_DP = 44;
     private static final int ICON_PADDING_DP = 10;
     private static final int ELEVATION_DP = 6;
@@ -72,8 +80,8 @@ final class FloatingHomeActionButtons {
     private static final int GLASS_ELEVATION_DP = 8;
     private static final float GLASS_SHADOW_ALPHA = 0.3f;
 
-    private static final int MIN_DP = 24;
-    private static final int MAX_DP = 72;
+    private static final int MIN_DP = 20;
+    private static final int MAX_DP = 80;
     private static final int MAX_BUTTONS = 6;
     private static final int HEADER_MAX_DP = 150;
     private static final int MAX_DEPTH = 8;
@@ -87,6 +95,18 @@ final class FloatingHomeActionButtons {
     private static final int BADGE_RED = 0xFFFF3040;
     private static final int BADGE_MAX_DP = 28;
 
+    // What the header is doing, for the log.
+    private static final int S_OFF = 0;
+    private static final int S_REST = 1;
+    private static final int S_FLOATING = 2;
+    private static final int S_PARTIAL = 3;
+    private static final int S_NO_FEED = 4;
+    private static final int S_NO_BUTTONS = 5;
+    private static final int S_OFF_SCREEN = 6;
+    private static final String[] STATE_NAMES = {
+            "OFF", "REST", "FLOATING", "PARTIAL", "NO-FEED", "NO-BUTTONS", "OFF-SCREEN"
+    };
+
     // An oval outline with a low alpha: the shadow is clipped out under the glass and only shows around it.
     private static final ViewOutlineProvider GLASS_OUTLINE = new ViewOutlineProvider() {
         @Override
@@ -96,32 +116,25 @@ final class FloatingHomeActionButtons {
         }
     };
 
-    private static final Map<ViewGroup, Monitor> MONITORS = new WeakHashMap<>();
+    private static final Controller CONTROLLER = new Controller();
+    private static int debugLines;
 
     private FloatingHomeActionButtons() {
     }
 
-    /** Starts (once per container) watching the header the container is in. */
+    /** Hands over the header's button container. Called every time Instagram builds the header. */
     static void observe(ViewGroup container) {
         if (container == null) return;
         container.post(() -> {
             try {
-                Monitor monitor;
-                synchronized (MONITORS) {
-                    monitor = MONITORS.get(container);
-                    if (monitor == null) {
-                        monitor = new Monitor(container);
-                        MONITORS.put(container, monitor);
-                    }
-                }
-                monitor.start();
+                CONTROLLER.bind(container);
             } catch (Throwable t) {
-                KimoUtils.logger(t);
+                debug("bind failed: " + trace(t));
             }
         });
     }
 
-    // ------------------------------------------------------------------------------------------------ monitor
+    // ------------------------------------------------------------------------------------------------ controller
 
     /** A header button, where it sits when the header is shown, and its floating copy. */
     private static final class Entry {
@@ -141,71 +154,58 @@ final class FloatingHomeActionButtons {
         }
     }
 
-    private static final class Monitor
-            implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
-        private final WeakReference<ViewGroup> container;
+    /**
+     * One for the whole app. The header can be rebuilt or taken out of the layout by Instagram at any time, so what has
+     * been learned about it (where the buttons are, which screen it belongs to) lives here, not with the header.
+     */
+    private static final class Controller implements ViewTreeObserver.OnPreDrawListener {
         private final List<Entry> entries = new ArrayList<>();
         private final Rect rect = new Rect();
+        private final Rect feedRect = new Rect();
+        private WeakReference<ViewGroup> container = new WeakReference<>(null);
+        // The screen the header belongs to, and the view right above the header: it is still there
+        // (and still shown) when the header alone is hidden or taken out.
         private WeakReference<View> scope = new WeakReference<>(null);
+        private WeakReference<View> headerParent = new WeakReference<>(null);
         private WeakReference<ViewGroup> host = new WeakReference<>(null);
         private ViewTreeObserver observer;
-        private boolean registered;
-        private boolean failed;
-        private final Rect feedRect = new Rect();
+        private int failures;
+        private int state = -1;
+        private int emptyScans;
         private long lastScan;
         private long lastRefresh;
+        private long lastStateLog;
 
-        Monitor(ViewGroup container) {
-            this.container = new WeakReference<>(container);
-        }
-
-        void start() {
-            ViewGroup c = container.get();
-            if (c == null) return;
-            if (!registered) {
-                c.addOnAttachStateChangeListener(this);
-                registered = true;
+        void bind(ViewGroup c) {
+            container = new WeakReference<>(c);
+            ViewTreeObserver vto = c.getViewTreeObserver();
+            if (vto != observer || observer == null || !observer.isAlive()) {
+                if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
+                // A new window: the old copies belong to one that is gone.
+                clearEntries();
+                scope = new WeakReference<>(null);
+                headerParent = new WeakReference<>(null);
+                host = new WeakReference<>(null);
+                observer = null;
+                if (vto.isAlive()) {
+                    vto.addOnPreDrawListener(this);
+                    observer = vto;
+                }
+                debug("---- bound to header container " + describe(c) + " attached=" + c.isAttachedToWindow()
+                        + " feature=" + Pref.floatingHomeButtons());
             }
-            if (c.isAttachedToWindow()) attach(c);
-        }
-
-        private void attach(ViewGroup c) {
-            if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
-            observer = c.getViewTreeObserver();
-            if (observer.isAlive()) observer.addOnPreDrawListener(this);
-        }
-
-        private void detach() {
-            if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
-            observer = null;
-            for (Entry entry : entries) entry.discard();
-            entries.clear();
-            scope = new WeakReference<>(null);
-            host = new WeakReference<>(null);
-        }
-
-        @Override
-        public void onViewAttachedToWindow(View v) {
-            if (v instanceof ViewGroup) attach((ViewGroup) v);
-        }
-
-        @Override
-        public void onViewDetachedFromWindow(View v) {
-            detach();
         }
 
         @Override
         public boolean onPreDraw() {
-            if (failed) return true;
+            if (failures >= 3) return true;
             try {
                 tick();
             } catch (Throwable t) {
-                // Once is enough: switch off for good, so a fault is not repeated on every frame.
-                failed = true;
-                KimoUtils.logger(t);
+                failures++;
+                debug("tick failed (" + failures + "): " + trace(t));
                 Logger.printException(() -> "Floating home buttons failed: ", t);
-                for (Entry entry : entries) entry.discard();
-                entries.clear();
+                clearEntries();
             }
             return true;
         }
@@ -213,54 +213,106 @@ final class FloatingHomeActionButtons {
         // -------------------------------------------------------------------------------------------- per frame
 
         private void tick() {
-            ViewGroup c = container.get();
-            if (c == null || !c.isAttachedToWindow()) {
-                hide();
-                return;
-            }
             if (!Pref.floatingHomeButtons()) {
                 hide();
+                setState(S_OFF, "");
                 return;
             }
 
-            View header = headerOf(c);
-            int height = header.getHeight();
-            boolean visible = header.getGlobalVisibleRect(rect);
-            int visibleHeight = visible ? rect.height() : 0;
-            int visibleWidth = visible ? rect.width() : 0;
-
-            boolean atRest = height > 0 && header.isShown() && header.getAlpha() > 0.95f
-                    && visibleHeight >= height - 2 && visibleWidth >= header.getWidth() - 2;
             long now = SystemClock.uptimeMillis();
+            ViewGroup c = container.get();
+            View header = (c != null && c.isAttachedToWindow()) ? headerOf(c) : null;
+
+            int height = 0;
+            int visibleHeight = 0;
+            int visibleWidth = 0;
+            float alpha = 0f;
+            boolean shown = false;
+            if (header != null) {
+                height = header.getHeight();
+                boolean visible = header.getGlobalVisibleRect(rect);
+                visibleHeight = visible ? rect.height() : 0;
+                visibleWidth = visible ? rect.width() : 0;
+                alpha = header.getAlpha();
+                shown = header.isShown();
+            }
+            String numbers = "header=" + (header == null ? "none" : describe(header))
+                    + " visible=" + visibleWidth + "x" + visibleHeight + " alpha=" + alpha + " shown=" + shown;
+
+            boolean atRest = header != null && height > 0 && shown && alpha > 0.95f
+                    && visibleHeight * 100 >= height * 95
+                    && visibleWidth * 100 >= header.getWidth() * 95;
             if (atRest) {
                 // The header is where it belongs: this is the moment to learn where its buttons are.
                 if (entries.isEmpty() || now - lastScan > RESCAN_GAP_MS) {
                     lastScan = now;
                     scan(header);
                 }
+                View feed = scopeOf(header);
+                if (feed != null) scope = new WeakReference<>(feed);
+                ViewParent parent = header.getParent();
+                headerParent = new WeakReference<>(parent instanceof View ? (View) parent : null);
                 hide();
+                setState(S_REST, numbers);
                 return;
             }
 
-            View feed = scopeOf(header);
-            boolean slidAway = !entries.isEmpty()
-                    && header.isShown()
-                    && feed != null && onScreen(feed)
-                    && (height <= 0 || visibleHeight * 2 < height || header.getAlpha() < 0.5f);
-            if (!slidAway) {
+            View feed = scope.get();
+            if (feed == null || !feed.isAttachedToWindow()) {
+                // The screen is gone (or was never seen with its header): nothing to float over.
+                if (feed != null) clearEntries();
                 hide();
+                setState(S_NO_FEED, numbers);
+                return;
+            }
+            if (entries.isEmpty()) {
+                hide();
+                setState(S_NO_BUTTONS, numbers);
+                return;
+            }
+            View above = headerParent.get();
+            if (!onScreen(feed) || above == null || !above.isAttachedToWindow() || !above.isShown()) {
+                hide();
+                setState(S_OFF_SCREEN, numbers);
                 return;
             }
 
+            // Whatever way Instagram uses to hide the header: out of the screen, invisible, collapsed, faded or removed.
+            boolean gone = header == null || !shown || height <= 0
+                    || visibleHeight * 2 < height || alpha < 0.5f;
+            if (!gone) {
+                hide();
+                setState(S_PARTIAL, numbers);
+                return;
+            }
+
+            setState(S_FLOATING, numbers);
             boolean refresh = now - lastRefresh > REFRESH_GAP_MS;
             if (refresh) lastRefresh = now;
-            update(header, feed, refresh);
+            update(feed, refresh);
+        }
+
+        private void setState(int next, String numbers) {
+            if (state == next) return;
+            long now = SystemClock.uptimeMillis();
+            // A scroll can flip between states quickly; the log is for the first minutes, so it is thinned out.
+            if (now - lastStateLog > 300L || next == S_FLOATING || next == S_REST) {
+                lastStateLog = now;
+                debug("state " + (state < 0 ? "-" : STATE_NAMES[state]) + " -> " + STATE_NAMES[next]
+                        + " entries=" + entries.size() + " " + numbers);
+            }
+            state = next;
         }
 
         private void hide() {
             for (Entry entry : entries) {
                 if (entry.mirror != null) entry.mirror.setWanted(false);
             }
+        }
+
+        private void clearEntries() {
+            for (Entry entry : entries) entry.discard();
+            entries.clear();
         }
 
         // -------------------------------------------------------------------------------------------- finding the buttons
@@ -274,14 +326,19 @@ final class FloatingHomeActionButtons {
 
             List<View> found = new ArrayList<>();
             collect(header, density, bandStart, bandEnd, found, 0);
-            if (found.size() > MAX_BUTTONS) found.clear();
+            if (found.size() > MAX_BUTTONS) {
+                debug("scan: " + found.size() + " candidates, too many, ignoring them");
+                found.clear();
+            }
 
+            boolean changed = false;
             for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
                 Entry entry = it.next();
                 View source = entry.source.get();
                 if (source == null || !found.contains(source)) {
                     entry.discard();
                     it.remove();
+                    changed = true;
                 }
             }
             for (View view : found) {
@@ -289,10 +346,31 @@ final class FloatingHomeActionButtons {
                 if (entry == null) {
                     entry = new Entry(view);
                     entries.add(entry);
+                    changed = true;
                 }
                 view.getLocationOnScreen(position);
                 entry.cx = position[0] + view.getWidth() / 2;
                 entry.cy = position[1] + view.getHeight() / 2;
+            }
+
+            if (changed) {
+                StringBuilder sb = new StringBuilder("scan: " + entries.size() + " button(s) in the header:");
+                for (Entry entry : entries) {
+                    View v = entry.source.get();
+                    sb.append("\n    ").append(v == null ? "(gone)" : describe(v))
+                            .append(" at ").append(entry.cx).append(',').append(entry.cy);
+                }
+                debug(sb.toString());
+            }
+            if (found.isEmpty() && entries.isEmpty()) {
+                emptyScans++;
+                if (emptyScans == 3) {
+                    StringBuilder sb = new StringBuilder("scan: no buttons found. Header views:\n");
+                    dumpView(header, 0, sb, new int[]{0});
+                    debug(sb.toString());
+                }
+            } else {
+                emptyScans = 0;
             }
         }
 
@@ -329,7 +407,19 @@ final class FloatingHomeActionButtons {
             if (wDp < MIN_DP || wDp > MAX_DP || hDp < MIN_DP || hDp > MAX_DP) return false;
             float ratio = (float) w / h;
             if (ratio < 0.6f || ratio > 1.7f) return false;
-            return view.isClickable();
+            return tappable(view, 0);
+        }
+
+        /** Tappable itself, or holding something tappable: Instagram often puts the listener on an inner view. */
+        private static boolean tappable(View view, int depth) {
+            if (view.isClickable()) return true;
+            if (!(view instanceof ViewGroup) || depth > 4) return false;
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() == View.VISIBLE && tappable(child, depth + 1)) return true;
+            }
+            return false;
         }
 
         /** The highest parent that is still a thin bar: the header the buttons are in. */
@@ -351,13 +441,10 @@ final class FloatingHomeActionButtons {
 
         /**
          * The nearest ancestor of the header that covers most of the screen: the home feed. It stays
-         * attached while the header is slid away, and it is what tells a hidden header from a feed that
+         * attached while the header is gone, and it is what tells a hidden header from a feed that
          * is not on screen at all (another tab).
          */
-        private View scopeOf(View header) {
-            View cached = scope.get();
-            if (cached != null && cached.isAttachedToWindow()) return cached;
-
+        private static View scopeOf(View header) {
             View root = header.getRootView();
             int rootWidth = root.getWidth();
             int rootHeight = root.getHeight();
@@ -367,10 +454,7 @@ final class FloatingHomeActionButtons {
                 boolean coversScreen = rootWidth > 0
                         && view.getWidth() * 10 >= rootWidth * 9
                         && view.getHeight() * 10 >= rootHeight * 4;
-                if (coversScreen) {
-                    scope = new WeakReference<>(view);
-                    return view;
-                }
+                if (coversScreen) return view;
                 parent = parent.getParent();
             }
             return null;
@@ -385,22 +469,28 @@ final class FloatingHomeActionButtons {
 
         // -------------------------------------------------------------------------------------------- showing the copies
 
-        private void update(View header, View feed, boolean refresh) {
+        private void update(View feed, boolean refresh) {
             for (Entry entry : entries) {
                 View source = entry.source.get();
-                if (source == null) continue;
+                if (source == null) {
+                    entry.discard();
+                    continue;
+                }
 
                 boolean fresh = false;
                 if (entry.mirror == null) {
-                    Mirror created = new Mirror(header.getContext(), entry.source);
-                    if (!addToHost(created, feed, header)) continue;
+                    Mirror created = new Mirror(feed.getContext(), entry.source);
+                    if (!addToHost(created, feed)) {
+                        debug("no place to put the floating copy of " + describe(source));
+                        continue;
+                    }
                     entry.mirror = created;
                     fresh = true;
                 }
                 Mirror mirror = entry.mirror;
                 if (mirror.getParent() == null) {
                     // The host let go of it (a screen rebuilt its layout): put it back, or drop it.
-                    if (!addToHost(mirror, feed, header)) {
+                    if (!addToHost(mirror, feed)) {
                         entry.discard();
                         continue;
                     }
@@ -416,7 +506,7 @@ final class FloatingHomeActionButtons {
             }
         }
 
-        private boolean addToHost(Mirror mirror, View feed, View anchor) {
+        private boolean addToHost(Mirror mirror, View feed) {
             ViewGroup cached = host.get();
             if (cached != null && cached.isAttachedToWindow() && tryAdd(cached, mirror)) return true;
 
@@ -430,7 +520,7 @@ final class FloatingHomeActionButtons {
                     return true;
                 }
             }
-            View content = anchor.getRootView().findViewById(android.R.id.content);
+            View content = feed.getRootView().findViewById(android.R.id.content);
             if (content instanceof FrameLayout && tryAdd((ViewGroup) content, mirror)) {
                 host = new WeakReference<>((ViewGroup) content);
                 return true;
@@ -455,6 +545,54 @@ final class FloatingHomeActionButtons {
             // Scroll views take a single child and throw on a second.
             if (view instanceof ScrollView || view instanceof HorizontalScrollView) return false;
             return !view.getClass().getName().contains("ScrollView");
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ log
+
+    private static void debug(String message) {
+        KimoUtils.logger(message);
+        if (debugLines >= DEBUG_MAX_LINES) return;
+        try {
+            if (debugLines == 0) message = "==== " + System.currentTimeMillis() + " ====\n" + message;
+            debugLines++;
+            KimoUtils.kimoWriteFile(DEBUG_FILE, message + "\n", true);
+        } catch (Throwable ignored) {
+            // The log must never be the reason for a failure.
+        }
+    }
+
+    private static String trace(Throwable t) {
+        StringBuilder sb = new StringBuilder(String.valueOf(t));
+        StackTraceElement[] frames = t.getStackTrace();
+        for (int i = 0; i < Math.min(frames.length, 8); i++) sb.append("\n    at ").append(frames[i]);
+        return sb.toString();
+    }
+
+    private static String describe(View v) {
+        String name = null;
+        int id = v.getId();
+        if (id != View.NO_ID && (id >>> 24) != 0) {
+            try {
+                name = v.getResources().getResourceEntryName(id);
+            } catch (Resources.NotFoundException ignored) {
+                // an id without a name
+            }
+        }
+        return v.getClass().getSimpleName() + (name != null ? " #" + name : "")
+                + " " + v.getWidth() + "x" + v.getHeight() + (v.isClickable() ? " clickable" : "");
+    }
+
+    private static void dumpView(View v, int depth, StringBuilder sb, int[] lines) {
+        if (lines[0] >= 80 || depth > 9) return;
+        lines[0]++;
+        for (int i = 0; i < depth; i++) sb.append("  ");
+        sb.append(describe(v));
+        if (v.getVisibility() != View.VISIBLE) sb.append(" NOT-VISIBLE");
+        sb.append('\n');
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) dumpView(g.getChildAt(i), depth + 1, sb, lines);
         }
     }
 
@@ -499,8 +637,43 @@ final class FloatingHomeActionButtons {
             setAlpha(0f);
             setOnClickListener(view -> {
                 View real = this.source.get();
-                if (real != null) real.performClick();
+                if (real != null) tap(real);
             });
+        }
+
+        /** Taps the real button: the view that holds the listener, or a touch on it if it listens for touches. */
+        private static void tap(View real) {
+            View target = clickTarget(real, 0);
+            if (target == null) target = real;
+            if (target.hasOnClickListeners()) {
+                target.performClick();
+                return;
+            }
+            float x = Math.max(1, target.getWidth()) / 2f;
+            float y = Math.max(1, target.getHeight()) / 2f;
+            long now = SystemClock.uptimeMillis();
+            MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+            MotionEvent up = MotionEvent.obtain(now, now + 40L, MotionEvent.ACTION_UP, x, y, 0);
+            try {
+                target.dispatchTouchEvent(down);
+                target.dispatchTouchEvent(up);
+            } finally {
+                down.recycle();
+                up.recycle();
+            }
+        }
+
+        private static View clickTarget(View view, int depth) {
+            if (view.isClickable()) return view;
+            if (!(view instanceof ViewGroup) || depth > 4) return null;
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE) continue;
+                View found = clickTarget(child, depth + 1);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         // -------------------------------------------------------------------------------------------- following the real button
