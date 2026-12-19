@@ -620,15 +620,14 @@ final class FloatingHomeActionButtons {
                 return true;
             }
 
-            ViewParent candidate = from;
-            while (candidate instanceof View) {
-                View view = (View) candidate;
-                candidate = candidate.getParent();
-                if (!canHostOverlay(view) || !view.isShown()) continue;
-                if (tryAdd((ViewGroup) view, mirror)) {
+            View view = from;
+            while (view != null) {
+                ViewParent up = view.getParent();
+                if (canHostOverlay(view) && view.isShown() && tryAdd((ViewGroup) view, mirror)) {
                     host = new WeakReference<>((ViewGroup) view);
                     return true;
                 }
+                view = up instanceof View ? (View) up : null;
             }
             View content = from.getRootView().findViewById(android.R.id.content);
             if (content instanceof FrameLayout && tryAdd((ViewGroup) content, mirror)) {
@@ -696,17 +695,17 @@ final class FloatingHomeActionButtons {
     /** The views from this one up to the window, with what hides them: shows which one Instagram hides. */
     private static String chain(View start) {
         StringBuilder sb = new StringBuilder("chain up from the header:");
-        ViewParent parent = start;
+        View v = start;
         int steps = 0;
-        while (parent instanceof View && steps++ < 14) {
-            View v = (View) parent;
+        while (v != null && steps++ < 14) {
             sb.append("\n    ").append(describe(v))
                     .append(" vis=").append(v.getVisibility() == View.VISIBLE ? "V"
                             : v.getVisibility() == View.INVISIBLE ? "INVISIBLE" : "GONE")
                     .append(" alpha=").append(v.getAlpha())
                     .append(" ty=").append(v.getTranslationY())
                     .append(" attached=").append(v.isAttachedToWindow());
-            parent = parent.getParent();
+            ViewParent up = v.getParent();
+            v = up instanceof View ? (View) up : null;
         }
         return sb.toString();
     }
