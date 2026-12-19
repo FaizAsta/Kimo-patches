@@ -398,6 +398,8 @@
 
     <!-- Action Bar Section -->
     <string name="kimo_category_action_bar">Action bar</string>
+    <string name="kimo_floating_home_buttons">Floating header buttons</string>
+    <string name="kimo_floating_home_buttons_desc">When the home header slides away as you scroll, its buttons (+, heart and any Kimo icons) stay on screen as floating circles in the same place. Tapping one works like the real button. They are liquid glass when that switch is on.</string>
     <string name="kimo_action_bar_main_feed">Main feed action bar icons</string>
     <string name="kimo_action_bar_user_profile">User profile action bar icons</string>
     <string name="kimo_action_bar_chat">Chat action bar icons</string>

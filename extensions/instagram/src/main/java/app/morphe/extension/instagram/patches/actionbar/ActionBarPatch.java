@@ -179,6 +179,7 @@ public class ActionBarPatch {
                     NavigationBarPatch::effectiveNotificationsVisibility
             );
             LiquidGlassActionBarButtons.observe(viewGroup);
+            FloatingHomeActionButtons.observe(viewGroup);
 
         } catch (Exception e) {
             Logger.printException(() -> "mainFeedActionBarButton failure", e);

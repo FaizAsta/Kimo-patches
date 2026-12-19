@@ -130,6 +130,11 @@ public class Pref {
         return SettingsStatus.liquidGlassNavBar && SharedPref.getBooleanPref(Settings.LIQUID_GLASS_NAV_BAR);
     }
 
+    /** The home header buttons stay on screen as floating circles while the header is slid away. */
+    public static boolean floatingHomeButtons() {
+        return SharedPref.getBooleanPref(Settings.FLOATING_HOME_BUTTONS);
+    }
+
     public static boolean disableScreenshotDetection() {
         return SharedPref.getBooleanPref(Settings.DISABLE_SCREENSHOT_DETECTION) || Pref.getTurnOnAllGhostModes();
     }

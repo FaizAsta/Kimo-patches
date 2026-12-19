@@ -1057,6 +1057,14 @@ public class ScreenBuilder {
     public void buildActionBarSection() {
 
         addPreference(
+                helper.switchPreference(
+                        str("kimo_floating_home_buttons"),
+                        str("kimo_floating_home_buttons_desc"),
+                        Settings.FLOATING_HOME_BUTTONS
+                )
+        );
+
+        addPreference(
                 helper.multiSelectListPref(
                         str("kimo_action_bar_main_feed"),
                         "",
