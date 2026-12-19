@@ -35,10 +35,22 @@ public final class GlassMath {
     /** The strongest pull of a surface, as a share of its shorter side (js/glass.js REACH). */
     public static final float REACH = 0.3f;
     /**
-     * Aula's "Rim" setting as a share (1 = 100%, the default; 0 = no white rim). It is the thickness of the white rim:
+     * Aula's "Rim" setting as a share (1 = 100%, Aula's default; 0 = no white rim). It is the thickness of the white rim:
      * how deep the rim colours reach, and where the crisp line and the soft glow sit and how wide they are.
+     * 0.7 is a little thinner than Aula's, so the lit edge reads as a fine line of light and not as an outline.
      */
-    public static final float RIM_K = 0f;
+    public static final float RIM_K = 0.7f;
+    /** How strong the white light on the edge is (the crisp line and the glow), 0 = none, 1 = Aula's full strength. */
+    public static final float HIGHLIGHT = 0.6f;
+    /** A soft light from the top across the body of the glass, 0 = none. Gives depth when there is nothing behind to bend. */
+    public static final float SHEEN = 0.07f;
+    /**
+     * How much a see-through glass covers what is really behind it (a video that could not be recorded). Lower: more of
+     * the video shows through. The old value was 0.55, which looked like a flat dark bar.
+     */
+    public static final float HOLE_ALPHA = 0.32f;
+    /** How far a see-through glass is lifted from the dark tint towards a light frost, 0 = plain tint. */
+    public static final float HOLE_FROST = 0.15f;
 
     /** The widest frost any surface gets (glass-engine27.js LIMIT_BLUR). */
     public static final float LIMIT_BLUR_DP = 18f;

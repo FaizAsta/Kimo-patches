@@ -65,10 +65,10 @@ import app.morphe.extension.crimera.KimoUtils;
  */
 public final class LiquidGlassDrawable extends Drawable {
     private static final int TINT_DARK = 0xFF0E121A;   // rgb(14 18 26), Aula's dark glass tint
-    private static final float TINT_DARK_ALPHA = 0.34f;
+    private static final float TINT_DARK_ALPHA = 0.22f;
     private static final int TINT_LIGHT = 0xFFFFFFFF;
-    private static final float TINT_LIGHT_ALPHA = 0.30f;
-    private static final float SATURATION = 1.25f;
+    private static final float TINT_LIGHT_ALPHA = 0.26f;
+    private static final float SATURATION = 1.45f;
 
     // floating pill geometry, in dp
     private static final float SIDE_MARGIN_DP = 16f;   // the same as the space around the selected tab, so the pill looks even
@@ -205,7 +205,11 @@ public final class LiquidGlassDrawable extends Drawable {
             } catch (Throwable t) {
                 broken = true;
                 KimoUtils.logger(t);
+                debug("glass drawing failed, plain box from now on (Android " + Build.VERSION.SDK_INT + "): " + t);
             }
+        } else if (!broken && !plainLogged) {
+            plainLogged = true;
+            debug("plain box: Android " + Build.VERSION.SDK_INT + ", hardware canvas " + canvas.isHardwareAccelerated());
         }
         drawPlain(canvas, b, r);
     }
@@ -318,7 +322,10 @@ public final class LiquidGlassDrawable extends Drawable {
             canvas.clipPath(clipPath);
         }
         canvas.drawRenderNode(node);
-        if (!useShader) drawRim(canvas, gw, gh, r);
+        if (!useShader) {
+            canvas.drawRect(0, 0, gw, gh, fillPaint); // the tint (clipped to the rounded box above)
+            drawRim(canvas, gw, gh, r);
+        }
         canvas.restoreToCount(save);
     }
 
@@ -338,8 +345,11 @@ public final class LiquidGlassDrawable extends Drawable {
             } catch (Throwable t) {
                 // the shader did not compile on this phone: keep the blur
                 KimoUtils.logger(t);
+                debug("shader did not compile, blur only: " + t);
             }
         }
+        debug(useShader ? "glass path: shader + blur (Android " + Build.VERSION.SDK_INT + ")"
+                : "glass path: blur only (Android " + Build.VERSION.SDK_INT + ")");
         if (!useShader) {
             int tint = dark ? TINT_DARK : TINT_LIGHT;
             float a = dark ? TINT_DARK_ALPHA : TINT_LIGHT_ALPHA;
@@ -362,9 +372,12 @@ public final class LiquidGlassDrawable extends Drawable {
         shader.setFloatUniform("uRimW", GlassMath.rimWidthDp(wDp, hDp) * GlassMath.RIM_K);
         shader.setFloatUniform("uRimK", GlassMath.RIM_K);
         shader.setFloatUniform("uDpr", density);
-        shader.setFloatUniform("uDark", dark ? 0.3f : 0.22f);
-        shader.setFloatUniform("uHi", 0f);   // no white highlights: the white rim is off
+        shader.setFloatUniform("uDark", dark ? 0.12f : 0.14f);   // a light shade at the edge: a dark ring reads as plastic
+        shader.setFloatUniform("uHi", GlassMath.HIGHLIGHT);
         shader.setFloatUniform("uSat", SATURATION);
+        shader.setFloatUniform("uSheen", GlassMath.SHEEN);
+        shader.setFloatUniform("uHole", GlassMath.HOLE_ALPHA);
+        shader.setFloatUniform("uFrost", GlassMath.HOLE_FROST);
         int tint = dark ? TINT_DARK : TINT_LIGHT;
         float a = dark ? TINT_DARK_ALPHA : TINT_LIGHT_ALPHA;
         shader.setFloatUniform("uTint",
@@ -526,6 +539,7 @@ public final class LiquidGlassDrawable extends Drawable {
     private static int copyLogs;
     private static int tapLogs;
     private static boolean barDumped;
+    private static boolean plainLogged;
 
     /** Appends a line to Downloads/Kimo/liquid_glass_debug.txt (at most 80 writes per run, so it can never grow big). */
     private static void debug(String line) {

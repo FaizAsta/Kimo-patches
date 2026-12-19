@@ -7,6 +7,7 @@
 package app.morphe.extension.instagram.patches.navigation.glass;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -42,8 +43,16 @@ public class GlassMathTest {
     }
 
     @Test
-    public void whiteRimIsOff() {
-        assertEquals(0f, GlassMath.RIM_K, EPS);
+    public void rimAndEdgeLightAreOn() {
+        // the glass must keep its lit edge: without it the bar is a flat tinted box (the old "simple transparent" look)
+        assertTrue(GlassMath.RIM_K > 0f && GlassMath.RIM_K <= 1f);
+        assertTrue(GlassMath.HIGHLIGHT > 0f && GlassMath.HIGHLIGHT <= 1f);
+    }
+
+    @Test
+    public void seeThroughGlassLetsTheVideoShow() {
+        assertTrue(GlassMath.HOLE_ALPHA > 0f && GlassMath.HOLE_ALPHA < 0.5f);
+        assertTrue(GlassMath.HOLE_FROST >= 0f && GlassMath.HOLE_FROST <= 1f);
     }
 
     @Test

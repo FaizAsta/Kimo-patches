@@ -23,8 +23,14 @@ package app.morphe.extension.instagram.patches.navigation.glass;
  *
  *  - The frost is not read from three pre-blurred copies (RIM_MID / RIM_WIDE in glass-gpu.js). The blur is one RenderEffect
  *    blur that runs before this shader, so the rim reads the same blur as the rest of the glass.
- *  - Aula's tint is plain CSS above the canvas. Here it is mixed in before the darkened edge and the highlights, so the
- *    highlights are not dimmed by it.
+ *  - Aula's tint is plain CSS above the canvas. Here it is mixed in before the darkened edge, so the tint does not dim
+ *    the highlights.
+ *  - The highlights are laid over the glass as their own layer (white with its own alpha), not mixed into its colour.
+ *    A glass that is see-through (no recording of the video behind it) is only about a third opaque, and mixed in
+ *    like that the lit edge would be a third as bright: the glass would read as a flat dark bar again.
+ *  - A soft sheen from the top across the body, so the glass has depth even when there is nothing behind it to bend.
+ *  - A see-through glass (a hole in the recording) gets a light frost colour instead of the plain tint, so it reads as
+ *    frosted glass and not as a dark plastic bar.
  *  - Only the circle edge and a plain rounded box are drawn (no squircle, no corner exponent, no colour fringe setting).
  *
  * Units: everything the shader gets is in px of the recorded backdrop, except the rim sizes (dp, with uDpr to convert).
@@ -44,10 +50,13 @@ public final class LiquidGlassShader {
             uniform float uRimW;      // dp: how deep the rim colours reach (already times uRimK)
             uniform float uRimK;      // the Rim setting: thickness of the white rim, 1 = 100%, 0 = none
             uniform float uDpr;       // px per dp
-            uniform float uDark;      // the darkened edge (0.3 dark theme, 0.22 light)
-            uniform float uHi;        // the highlights (1)
+            uniform float uDark;      // the darkened edge
+            uniform float uHi;        // the highlights (0 = none, 1 = full)
             uniform float uSat;       // saturation of what is behind the glass
             uniform float4 uTint;     // rgb + how much of it
+            uniform float uSheen;     // soft light from the top across the body (0 = none)
+            uniform float uHole;      // how much of a see-through glass covers what is really behind it
+            uniform float uFrost;     // how far a see-through glass is lifted from the tint towards a light frost
 
             const float IOR = 1.5;
             const float KH = 1.2;
@@ -56,13 +65,13 @@ public final class LiquidGlassShader {
             const float DISP = 0.07;        // fixed colour spread of the lens, as a share of its pull
             const float2 LIGHT = float2(-0.62226, -0.78282); // towards the light, top left (x right, y down)
             const float3 LUM = float3(0.2126, 0.7152, 0.0722);
+            const float3 FROST = float3(0.70, 0.76, 0.86);
             const float RIM_SAT = 1.5;
             const float RIM_GAIN = 2.2;
             const float RIM_LIFT = 0.12;
             const float RIM_FLOOR = 0.2;
             const float BEVEL = 0.14;
             const float REACH_DP = 8.0;
-            const float HOLE_ALPHA = 0.55;  // how much of a tint-only glass covers what is really behind it
 
             float lens(float t) {
               float u = 1.0 - clamp(t, 0.0, 1.0);
@@ -75,18 +84,20 @@ public final class LiquidGlassShader {
             }
 
             // x y z: the colour behind the glass, w: how much of it was recorded (0 = a hole, 1 = all of it).
-            // A video that is not in the recording (a surface that has no copy yet) is a hole. A hole gets the tint
+            // A video that is not in the recording (a surface that has no copy yet) is a hole. A hole gets a light frost
             // as its colour and a see-through glass, so the real video shows through instead of a solid dark bar.
             float4 backdrop(float2 p) {
               half4 s = content.eval(clamp(p, float2(0.5), uSize - 0.5));
               float a = clamp(float(s.a), 0.0, 1.0);
-              float3 c = uTint.rgb;
+              float3 c = mix(uTint.rgb, FROST, uFrost);
               if (a > 0.004) c = clamp(float3(s.rgb) / a, 0.0, 1.0);
               c = mix(float3(dot(c, LUM)), c, uSat);
               return float4(c, a);
             }
 
-            float4 shade(float2 p, float2 centre, float depth, float2 n) {
+            // The body of the glass at the rim: the bend, the rim colours, the bevel, the tint and the darkened edge.
+            // x y z: colour, w: how much of the backdrop was there.
+            float4 shade(float2 p, float depth, float2 n) {
               float dpx = max(depth, 0.0);
               float dpt = dpx / uDpr;
               float t = dpx / uBezel;
@@ -126,20 +137,26 @@ public final class LiquidGlassShader {
               }
               // the bevel: the side that faces the light is lit, the far side shaded
               if (t < 1.0) o *= 1.0 + BEVEL * (slope / (1.0 + slope)) * dl * (1.0 - t);
-              // the tint, under the edge and the highlights
+              // the tint, under the edge
               o = mix(o, uTint.rgb, uTint.a);
               // the darkened edge
               float ring = exp(-dpt / 1.25);
               float away = 0.7 + 0.3 * clamp(0.5 - 0.5 * dl, 0.0, 1.0);
               o *= 1.0 - uDark * ring * away;
-              // the highlights: a crisp line just inside the rim, a fainter one on the far side, and a soft glow
-              float sl = pow(max(dl, 0.0), 2.0) + 0.55 * pow(max(-dl, 0.0), 2.0) + 0.1;
-              float rk = max(uRimK, 0.001);
-              float line = step(0.001, uRimK) * exp(-pow((dpt / rk - 0.85) / 0.55, 2.0));
-              float glow = step(0.001, uRimK) * exp(-dpt / (rk * 3.2));
-              o = mix(o, float3(1.0), clamp(line * sl * 0.9 * uHi, 0.0, 1.0));
-              o += (float3(1.0) - o) * clamp(glow * sl * 0.16 * uHi, 0.0, 1.0);
               return float4(o, cover);
+            }
+
+            // The white light on the edge, as how much white to lay over the glass: a crisp line just inside the rim,
+            // a fainter one on the far side, and a soft glow. Strongest on the side that faces the light.
+            float lightAt(float dpt, float dl) {
+              float on = step(0.001, uRimK);
+              float rk = max(uRimK, 0.001);
+              float sl = pow(max(dl, 0.0), 2.0) + 0.55 * pow(max(-dl, 0.0), 2.0) + 0.1;
+              float line = on * exp(-pow((dpt / rk - 0.85) / 0.55, 2.0));
+              float glow = on * exp(-dpt / (rk * 3.2));
+              float l1 = clamp(line * sl * 0.9 * uHi, 0.0, 1.0);
+              float l2 = clamp(glow * sl * 0.16 * uHi, 0.0, 1.0);
+              return 1.0 - (1.0 - l1) * (1.0 - l2);
             }
 
             half4 main(float2 fragCoord) {
@@ -167,20 +184,27 @@ public final class LiquidGlassShader {
               float reach = max(uBezel, max(uRimW + 0.5, REACH_DP) * uDpr * max(uRimK, 1.0));
               float3 o;
               float cover;
+              float hl = 0.0;
               if (depth > reach) {
                 float4 b = backdrop(fragCoord);
                 o = mix(b.rgb, uTint.rgb, uTint.a);
                 cover = b.a;
               } else {
-                float4 sh = shade(fragCoord, hs, depth, n);
+                float4 sh = shade(fragCoord, depth, n);
                 o = sh.rgb;
                 cover = sh.a;
+                hl = lightAt(max(depth, 0.0) / uDpr, dot(n, LIGHT)) * cov;
               }
+              // the sheen: a little light from the top, fading out towards the bottom
+              o += (float3(1.0) - o) * (uSheen * (1.0 - fragCoord.y / uSize.y));
               o = clamp(o, 0.0, 1.0);
-              // Where the backdrop is all there the glass is solid (as before). Where it is missing the glass is only
-              // a tint, so what is really behind it (a playing video) shows through.
-              float alpha = cov * mix(HOLE_ALPHA, 1.0, cover);
-              return half4(half3(o * alpha), half(alpha));
+              // Where the backdrop is all there the glass is solid. Where it is missing the glass is only a frosted
+              // tint, so what is really behind it (a playing video) shows through.
+              float alpha = cov * mix(uHole, 1.0, cover);
+              // the edge light goes over the glass as white with its own alpha, so it is as bright on a see-through glass
+              float3 rgb = o * alpha * (1.0 - hl) + float3(hl);
+              float a = alpha + hl * (1.0 - alpha);
+              return half4(half3(rgb), half(a));
             }
             """;
 }

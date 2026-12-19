@@ -41,8 +41,11 @@ import app.morphe.extension.shared.Utils;
  * follow button. Reels views are named after "clips" and stories after "reel_viewer", so only views inside a
  * "clips" view are touched and the story follow button keeps its own setting.
  *
- * <p>Instagram rebinds the row as the user scrolls and can show the button again, so the window is checked after
- * every layout pass rather than once.
+ * <p>Instagram rebinds the row as the user scrolls and can show the button again, so the window is checked again and
+ * again rather than once. A layout pass is not enough: when the user scrolls to the next reel, the list adds the new
+ * page itself, without a layout pass of the window, so the button of the new reel would stay until the next tap made
+ * one. The window is therefore also checked before every frame that is drawn without a layout pass (and a view that
+ * is hidden is not drawn, so the button never shows).
  */
 @SuppressWarnings("unused")
 public final class ReelsFollowButton {
@@ -50,6 +53,7 @@ public final class ReelsFollowButton {
     private static final int FLAG_CLIPS = 1;
     private static final int FLAG_FOLLOW = 2;
     private static final int NOT_CACHED = -1;
+    private static final String FOLLOW = "follow";
 
     // A follow button is a small control. Anything bigger is a row that only has the button inside it.
     private static final int MAX_WIDTH_DIVISOR = 2;
@@ -138,7 +142,8 @@ public final class ReelsFollowButton {
 
         int flags = flagsFor(view, resources);
         boolean clips = insideClips || (flags & FLAG_CLIPS) != 0;
-        if (clips && isFollowButton(view, flags) && isButtonSized(view, rootWidth, rootHeight)) {
+        // The size is a few integers, the label is text: the cheap check goes first, as this runs for every frame.
+        if (clips && isButtonSized(view, rootWidth, rootHeight) && isFollowButton(view, flags)) {
             hide(buttonChrome(view, resources.getDisplayMetrics().density));
             return;
         }
@@ -236,15 +241,21 @@ public final class ReelsFollowButton {
                 && !lower.contains("unfollow");
     }
 
-    /** Whether a label is the English word "Follow", ignoring a bullet or other punctuation around it. */
+    /**
+     * Whether a label is the English word "Follow", ignoring a bullet or other punctuation around it. It makes no
+     * copies of the text, because it runs for every text view in Reels on every frame.
+     */
     static boolean isFollowLabel(CharSequence text) {
         if (text == null) return false;
-        String label = text.toString();
         int start = 0;
-        int end = label.length();
-        while (start < end && !Character.isLetterOrDigit(label.charAt(start))) start++;
-        while (end > start && !Character.isLetterOrDigit(label.charAt(end - 1))) end--;
-        return "follow".equalsIgnoreCase(label.substring(start, end));
+        int end = text.length();
+        while (start < end && !Character.isLetterOrDigit(text.charAt(start))) start++;
+        while (end > start && !Character.isLetterOrDigit(text.charAt(end - 1))) end--;
+        if (end - start != FOLLOW.length()) return false;
+        for (int i = 0; i < FOLLOW.length(); i++) {
+            if (Character.toLowerCase(text.charAt(start + i)) != FOLLOW.charAt(i)) return false;
+        }
+        return true;
     }
 
     /**
@@ -366,10 +377,16 @@ public final class ReelsFollowButton {
         return flat.length() > 48 ? flat.substring(0, 48) + "…" : flat;
     }
 
-    /** Watches the layout of one activity window. */
-    private static final class Watcher implements ViewTreeObserver.OnGlobalLayoutListener {
+    /**
+     * Watches one activity window: after every layout pass, and before every frame that is drawn without one (the list
+     * of Reels adds the next reel while it scrolls, and that is not a layout pass of the window).
+     */
+    private static final class Watcher
+            implements ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnPreDrawListener {
         private final WeakReference<Activity> activity;
         private ViewTreeObserver observer;
+        // the layout pass of this frame has already been checked, so its pre-draw does not need to check again
+        private boolean checkedInLayout;
 
         Watcher(Activity activity) {
             this.activity = new WeakReference<>(activity);
@@ -380,14 +397,21 @@ public final class ReelsFollowButton {
             if (root == null) return;
             stop();
             observer = root.getViewTreeObserver();
-            if (observer.isAlive()) observer.addOnGlobalLayoutListener(this);
+            if (observer.isAlive()) {
+                observer.addOnGlobalLayoutListener(this);
+                observer.addOnPreDrawListener(this);
+            }
             scan(root);
         }
 
         void stop() {
             ViewTreeObserver old = observer;
             observer = null;
-            if (old != null && old.isAlive()) old.removeOnGlobalLayoutListener(this);
+            if (old != null && old.isAlive()) {
+                old.removeOnGlobalLayoutListener(this);
+                old.removeOnPreDrawListener(this);
+            }
+            checkedInLayout = false;
         }
 
         private View root() {
@@ -399,7 +423,20 @@ public final class ReelsFollowButton {
         @Override
         public void onGlobalLayout() {
             View root = root();
+            if (root == null) return;
+            scan(root);
+            checkedInLayout = true;
+        }
+
+        @Override
+        public boolean onPreDraw() {
+            if (checkedInLayout) {
+                checkedInLayout = false;
+                return true;
+            }
+            View root = root();
             if (root != null) scan(root);
+            return true; // never cancels the frame: a view that was just hidden is not drawn in it anyway
         }
     }
 }
