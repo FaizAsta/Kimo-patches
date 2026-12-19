@@ -145,6 +145,8 @@ public final class LiquidGlassNavBar {
         private int searches;
         private long lastSearch;
         private ViewTreeObserver observer;
+        private final List<View> plates = new ArrayList<>();
+        private final List<Drawable> plateBackgrounds = new ArrayList<>();
 
         State(Activity activity) {
             this.activity = activity;
@@ -199,10 +201,37 @@ public final class LiquidGlassNavBar {
             glass = new LiquidGlassDrawable(bar, dark, radius);
             host = bar;
             bar.setBackground(glass);
+            clearPlates(bar);
             KimoUtils.logger("LiquidGlass: attached to " + describe(activity.getResources(), bar));
         }
 
+        /**
+         * A plain view that fills the bar and has a background of its own (a solid plate behind the icons) would sit over
+         * the glass. Take that background off, and put it back when the glass goes.
+         */
+        private void clearPlates(View bar) {
+            if (!(bar instanceof ViewGroup)) return;
+            ViewGroup group = (ViewGroup) bar;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View c = group.getChildAt(i);
+                Drawable bg = c.getBackground();
+                if (bg == null || c instanceof ViewGroup) continue;
+                if (c.getWidth() < bar.getWidth() * 0.9f || c.getHeight() < bar.getHeight() * 0.9f) continue;
+                plates.add(c);
+                plateBackgrounds.add(bg);
+                c.setBackground(null);
+            }
+        }
+
+        private void restorePlates() {
+            for (int i = 0; i < plates.size(); i++) plates.get(i).setBackground(plateBackgrounds.get(i));
+            plates.clear();
+            plateBackgrounds.clear();
+        }
+
         private void release() {
+            plates.clear();
+            plateBackgrounds.clear();
             if (glass != null) glass.release();
             glass = null;
             host = null;
@@ -212,6 +241,7 @@ public final class LiquidGlassNavBar {
         /** Puts the bar's own background back and forgets it. */
         void detach() {
             if (host != null && glass != null && host.getBackground() == glass) host.setBackground(original);
+            restorePlates();
             release();
         }
     }
@@ -245,7 +275,28 @@ public final class LiquidGlassNavBar {
         if (bar == null && scan.tabs.size() >= 3) bar = commonAncestor(scan.tabs, 3);
         if (bar == null) bar = scan.bestStructural;
         if (bar == null) return null;
+        bar = preferPill(bar, scan, screenW, density);
         return grow(bar, density, screenW);
+    }
+
+    /**
+     * The floating bar is a pill with margins inside a wrapper as wide as the screen. If the view found is that wrapper,
+     * the glass belongs on the pill: the highest view between the tabs and the wrapper that is narrower than the screen.
+     */
+    private static View preferPill(View bar, Scan scan, int screenW, float density) {
+        if (!(bar instanceof ViewGroup) || bar.getWidth() < screenW * 0.95f) return bar;
+        View row = scan.tabs.size() >= 3 ? commonAncestor(scan.tabs, 3) : scan.bestStructural;
+        if (row == null || row == bar || !isInside((ViewGroup) bar, row)) return bar;
+        float margin = 12 * density;
+        View pill = null;
+        View v = row;
+        while (v != null && v != bar) {
+            if (v.getWidth() >= screenW * 0.5f && v.getWidth() <= screenW - 2 * margin
+                    && v.getHeight() >= MIN_BAR_HEIGHT_DP * density) pill = v;
+            ViewParent p = v.getParent();
+            v = p instanceof View ? (View) p : null;
+        }
+        return pill != null ? pill : bar;
     }
 
     /** If the view found is only a part of a wider pill (the tabs inside it), take the parent that is the pill. */

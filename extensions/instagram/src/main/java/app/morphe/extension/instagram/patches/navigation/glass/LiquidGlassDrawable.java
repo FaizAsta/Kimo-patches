@@ -271,6 +271,8 @@ public final class LiquidGlassDrawable extends Drawable {
 
     /** Re-records the backdrop. Runs in the pre-draw of every frame the window draws. */
     private void refresh() {
+        // Instagram sets its own background again now and then (a tab change, a theme change): that is the bar going solid
+        if (!broken && host.getBackground() != this && host.isAttachedToWindow()) host.setBackground(this);
         if (broken || node == null || builtW <= 0 || !host.isShown()) return;
         try {
             record(builtW, builtH);
@@ -309,11 +311,13 @@ public final class LiquidGlassDrawable extends Drawable {
             ViewParent p = v.getParent();
             v = p instanceof View ? (View) p : null;
         }
+        // a wrapper about as tall as the bar is part of the bar (its solid fill is not what is behind the glass)
+        int wrapperHeight = host.getHeight() + Math.round(80 * density);
         for (int i = 0; i < chain.size() - 1; i++) {
             View ancestor = chain.get(i);
             View branch = chain.get(i + 1);
             Drawable bg = ancestor.getBackground();
-            if (bg != null) {
+            if (bg != null && ancestor.getHeight() > wrapperHeight) {
                 ancestor.getLocationInWindow(otherLoc);
                 int save = c.save();
                 c.translate(otherLoc[0] - hostLoc[0], otherLoc[1] - hostLoc[1]);

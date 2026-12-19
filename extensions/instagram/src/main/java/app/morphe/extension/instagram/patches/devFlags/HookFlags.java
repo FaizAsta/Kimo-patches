@@ -32,6 +32,9 @@ public class HookFlags {
     private static volatile Map<String, Object> extendedFlags = java.util.Collections.emptyMap();
     private static DeveloperOptions developerOptions = new DeveloperOptions();
 
+    // ig_android_modern_ui_edge_to_edge::is_floating_tab_bar_enabled. The liquid glass nav bar needs the screen to run
+    // under the bar, or there is only black to look through, so it asks for this unless the user chose in the flags list.
+    private static final String FLOATING_TAB_BAR = "126024::12";
     private static final String PROFILE_SUGGESTIONS = "33903::2"; // ig_account_discovery_launcher::self_profile_chaining_enabled
     private static final String SEARCH_SUGGESTIONS = "130063::0"; // ig_su_in_search_null_state_fbid::is_enabled
     private static final String LEGACY_SEARCH_SUGGESTIONS = "63806::0"; // ig_su_in_search_null_state::is_enabled
@@ -186,6 +189,11 @@ public class HookFlags {
                     : java.util.Collections.emptyMap();
             if (SettingsStatus.recommendedFlags) {
                 BOOL_FLAGS.putAll(choices);
+            }
+            boolean chosen = SettingsStatus.recommendedFlags && choices.containsKey(FLOATING_TAB_BAR);
+            if (!chosen) {
+                if (Pref.liquidGlassNavBar()) BOOL_FLAGS.put(FLOATING_TAB_BAR, true);
+                else BOOL_FLAGS.remove(FLOATING_TAB_BAR);
             }
         }
     }
