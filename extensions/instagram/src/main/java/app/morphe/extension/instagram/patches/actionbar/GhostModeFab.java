@@ -9,9 +9,14 @@ package app.morphe.extension.instagram.patches.actionbar;
 import static app.morphe.extension.instagram.utils.IgStr.str;
 
 import android.content.Context;
+import android.content.res.Resources;
+import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -23,12 +28,14 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import app.morphe.extension.crimera.KimoUtils;
 import app.morphe.extension.instagram.constants.UI;
 import app.morphe.extension.instagram.patches.navigation.glass.LiquidGlassDrawable;
 import app.morphe.extension.instagram.utils.Pref;
@@ -45,6 +52,12 @@ import app.morphe.extension.shared.ResourceUtils;
  * away when the person switches tab. With the liquid glass switch off it is the plain themed circle.
  * It stays clear of Instagram's bottom tab bar, floating or not.
  *
+ * <p>It is only shown while the inbox itself is the screen being looked at: not when the inbox is swiped away or
+ * another tab is shown, and not when another screen (a chat, a profile, a search) has been opened on top of the
+ * inbox. The button lives in a layout above the screens, so a screen that is pushed over the inbox would otherwise
+ * leave it floating on top of that screen. Why it is shown or hidden is written to
+ * Downloads/Kimo/{@value #DEBUG_FILE} (a few lines at most per start of the app).
+ *
  * <p>A tap switches ghost mode on or off, exactly like the eye icon it replaces in the inbox header,
  * and the icon follows the switch wherever it is changed.
  */
@@ -56,6 +69,13 @@ final class GhostModeFab {
     private static final int GLASS_ELEVATION_DP = 8;
     private static final float GLASS_SHADOW_ALPHA = 0.3f;
     private static final int EDGE_DP = 16;
+    private static final String DEBUG_FILE = "ghost_fab_debug.txt";
+    private static final int DEBUG_MAX_LINES = 60;
+    // A screen on top of the inbox has to cover this share of the inbox (width, height) to count as covering it.
+    private static final int COVER_WIDTH_PERCENT = 90;
+    private static final int COVER_HEIGHT_PERCENT = 50;
+    private static final int DRAW_CHECK_MAX_NODES = 300;
+    private static final int DRAW_CHECK_MAX_DEPTH = 8;
     // Used when Instagram's bottom tab bar can't be found, to stay clear of a floating tab bar.
     private static final int UNKNOWN_TAB_BAR_DP = 96;
     // Tried in order. A single tab button is enough, its parent is taken as the bar.
@@ -72,6 +92,11 @@ final class GhostModeFab {
             outline.setAlpha(GLASS_SHADOW_ALPHA);
         }
     };
+
+    // Main thread only (the button is synced from onPreDraw), so these are reused instead of made on every frame.
+    private static final Rect SCOPE_RECT = new Rect();
+    private static final Rect OTHER_RECT = new Rect();
+    private static int debugLines;
 
     private GhostModeFab() {
     }
@@ -270,7 +295,25 @@ final class GhostModeFab {
 
     private static void sync(Fab fab) {
         View scope = fab.scope.get();
-        boolean show = scope != null && scope.isAttachedToWindow() && onScreen(scope);
+        boolean show = false;
+        String reason;
+        if (scope == null || !scope.isAttachedToWindow()) {
+            reason = "the inbox screen is gone";
+        } else if (!onScreen(scope)) {
+            reason = "the inbox is not on screen: " + describe(scope) + " shown=" + scope.isShown();
+        } else {
+            View over = coveredBy(fab, scope);
+            if (over != null) {
+                reason = "another screen is on top of the inbox: " + describe(over);
+            } else {
+                show = true;
+                reason = "the inbox is on screen: " + describe(scope);
+            }
+        }
+        if (fab.lastShow == null || fab.lastShow != show) {
+            fab.lastShow = show;
+            debug((show ? "shown, " : "hidden, ") + reason);
+        }
 
         int visibility = show ? View.VISIBLE : View.GONE;
         if (fab.getVisibility() != visibility) fab.setVisibility(visibility);
@@ -285,6 +328,97 @@ final class GhostModeFab {
             params.bottomMargin = bottom;
             fab.setLayoutParams(params);
         }
+    }
+
+    /**
+     * A view drawn above the inbox that covers most of it and draws something, or null. Only the views that come after
+     * the inbox's branch in each layout between the inbox and the layout holding the button can be above the inbox
+     * (past that layout they are above the button as well, which then needs no check).
+     */
+    private static View coveredBy(Fab fab, View scope) {
+        if (!scope.getGlobalVisibleRect(SCOPE_RECT) || SCOPE_RECT.width() <= 0 || SCOPE_RECT.height() <= 0) {
+            return null;
+        }
+        ViewParent fabHost = fab.getParent();
+        View branch = scope;
+        ViewParent up = scope.getParent();
+        int levels = 0;
+        while (up instanceof ViewGroup && levels++ < 24) {
+            ViewGroup parent = (ViewGroup) up;
+            for (int i = parent.indexOfChild(branch) + 1; i < parent.getChildCount(); i++) {
+                View other = parent.getChildAt(i);
+                if (other == fab) continue;
+                if (covers(other, SCOPE_RECT)) return other;
+            }
+            if (parent == fabHost) break;
+            branch = parent;
+            up = parent.getParent();
+        }
+        return null;
+    }
+
+    private static boolean covers(View other, Rect inbox) {
+        if (other.getVisibility() != View.VISIBLE || other.getAlpha() < 0.05f) return false;
+        if (!other.getGlobalVisibleRect(OTHER_RECT)) return false;
+        if (OTHER_RECT.width() * 100 < inbox.width() * COVER_WIDTH_PERCENT
+                || OTHER_RECT.height() * 100 < inbox.height() * COVER_HEIGHT_PERCENT) {
+            return false;
+        }
+        // An empty layer (a container for dialogs, say) can be as big as the screen and still show nothing.
+        return drawsSomething(other, 0, new int[]{DRAW_CHECK_MAX_NODES});
+    }
+
+    private static boolean drawsSomething(View view, int depth, int[] budget) {
+        if (budget[0]-- <= 0) return false;
+        if (view.getVisibility() != View.VISIBLE || view.getAlpha() < 0.05f
+                || view.getWidth() <= 0 || view.getHeight() <= 0) {
+            return false;
+        }
+        if (paints(view.getBackground())) return true;
+        if (view instanceof ViewGroup) {
+            if (depth >= DRAW_CHECK_MAX_DEPTH) return false;
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (drawsSomething(group.getChildAt(i), depth + 1, budget)) return true;
+            }
+            return false;
+        }
+        if (view instanceof ImageView) return ((ImageView) view).getDrawable() != null;
+        if (view instanceof TextView) return ((TextView) view).length() > 0;
+        // A plain View with no background draws nothing; a surface or a custom view does.
+        return view.getClass() != View.class;
+    }
+
+    /** A background that shows something at rest: not nothing, a transparent colour or a press ripple alone. */
+    private static boolean paints(Drawable background) {
+        if (background == null || background instanceof RippleDrawable) return false;
+        return !(background instanceof ColorDrawable) || Color.alpha(((ColorDrawable) background).getColor()) > 0;
+    }
+
+    private static void debug(String message) {
+        KimoUtils.logger(message);
+        if (debugLines >= DEBUG_MAX_LINES) return;
+        try {
+            if (debugLines == 0) message = "==== " + System.currentTimeMillis() + " ====\n" + message;
+            debugLines++;
+            KimoUtils.kimoWriteFile(DEBUG_FILE, message + "\n", true);
+        } catch (Throwable ignored) {
+            // The log must never be the reason for a failure.
+        }
+    }
+
+    private static String describe(View v) {
+        String name = null;
+        int id = v.getId();
+        if (id != View.NO_ID && (id >>> 24) != 0) {
+            try {
+                name = v.getResources().getResourceEntryName(id);
+            } catch (Resources.NotFoundException ignored) {
+                // an id without a name
+            }
+        }
+        return v.getClass().getSimpleName() + (name != null ? " #" + name : "")
+                + " " + v.getWidth() + "x" + v.getHeight();
     }
 
     /**
@@ -356,6 +490,8 @@ final class GhostModeFab {
         // The liquid glass background, kept so it is made once and let go of when the switch goes off.
         private LiquidGlassDrawable glass;
         private boolean glassDark;
+        // What the last decision was, so the log gets a line when it changes, not on every frame.
+        private Boolean lastShow;
 
         Fab(Context context) {
             super(context);

@@ -58,6 +58,11 @@ import app.morphe.extension.shared.Logger;
  * screen, so nothing floats over another tab. That is asked of the feed's own list (found while the header is at
  * rest), not of the header or the views above it: Instagram may hide one of those to hide the header.
  *
+ * <p>With the liquid glass switch on, the copies are also kept on screen while the header is at rest (and while it
+ * slides), and the real buttons underneath are made fully transparent (not hidden, so a tap on them still works). The
+ * glass is see-through, so real buttons left visible under it would show through and the header would look unchanged.
+ * Whenever the copies go away, the real buttons are given back their own alpha.
+ *
  * <p>A copy is only a stand-in: it shows the same icon (and a red dot when the real button has a badge), and a tap on
  * it taps the real button, so whatever Instagram does for that button happens as usual. The copies are liquid glass
  * circles when the liquid glass switch is on, and the plain themed circle of the settings button when it is off.
@@ -108,8 +113,9 @@ final class FloatingHomeActionButtons {
     private static final int S_NO_FEED = 4;
     private static final int S_NO_BUTTONS = 5;
     private static final int S_OFF_SCREEN = 6;
+    private static final int S_REST_GLASS = 7;
     private static final String[] STATE_NAMES = {
-            "OFF", "REST", "FLOATING", "PARTIAL", "NO-FEED", "NO-BUTTONS", "OFF-SCREEN"
+            "OFF", "REST", "FLOATING", "PARTIAL", "NO-FEED", "NO-BUTTONS", "OFF-SCREEN", "REST+GLASS"
     };
 
     // An oval outline with a low alpha: the shadow is clipped out under the glass and only shows around it.
@@ -147,12 +153,33 @@ final class FloatingHomeActionButtons {
         Mirror mirror;
         int cx;
         int cy;
+        // The real button is made transparent while its copy covers it, and given its alpha back after.
+        private float realAlpha = 1f;
+        private boolean realHidden;
 
         Entry(View source) {
             this.source = new WeakReference<>(source);
         }
 
+        /** Makes the real button see-through (it still gets taps), so it does not show through the glass. */
+        void hideReal() {
+            if (realHidden) return;
+            View real = source.get();
+            if (real == null) return;
+            realAlpha = real.getAlpha();
+            real.setAlpha(0f);
+            realHidden = true;
+        }
+
+        void showReal() {
+            if (!realHidden) return;
+            realHidden = false;
+            View real = source.get();
+            if (real != null) real.setAlpha(realAlpha);
+        }
+
         void discard() {
+            showReal();
             if (mirror == null) return;
             mirror.dispose();
             mirror = null;
@@ -167,6 +194,7 @@ final class FloatingHomeActionButtons {
         private final List<Entry> entries = new ArrayList<>();
         private final Rect rect = new Rect();
         private final Rect feedRect = new Rect();
+        private final StringBuilder scratch = new StringBuilder();
         private WeakReference<ViewGroup> container = new WeakReference<>(null);
         // The screen the header belongs to.
         private WeakReference<View> scope = new WeakReference<>(null);
@@ -267,6 +295,15 @@ final class FloatingHomeActionButtons {
                         debug("feed list: " + describe(found));
                     }
                 }
+                // With liquid glass on, the glass circles stay on the header at rest too, over the real buttons.
+                View home = scope.get();
+                scratch.setLength(0);
+                if (Pref.liquidGlassNavBar() && home != null && !entries.isEmpty()
+                        && homeOnScreen(home, scratch)) {
+                    show(home, now);
+                    setState(S_REST_GLASS, numbers);
+                    return;
+                }
                 hide();
                 setState(S_REST, numbers);
                 return;
@@ -303,12 +340,25 @@ final class FloatingHomeActionButtons {
             boolean gone = header == null || !shown || height <= 0
                     || visibleHeight * 2 < height || alpha < 0.5f;
             if (!gone) {
+                // Sliding up or down (still full width): the glass stays put, so there is no swap to the plain
+                // buttons and back. Sliding sideways (a swipe to another page) lets the real header go with the page.
+                if (Pref.liquidGlassNavBar() && header.getWidth() > 0
+                        && visibleWidth * 100 >= header.getWidth() * 95) {
+                    show(feed, now);
+                    setState(S_PARTIAL, numbers);
+                    return;
+                }
                 hide();
                 setState(S_PARTIAL, numbers);
                 return;
             }
 
             setState(S_FLOATING, numbers);
+            show(feed, now);
+        }
+
+        /** Puts the floating copies on screen, at the place their buttons have when the header is at rest. */
+        private void show(View feed, long now) {
             boolean refresh = now - lastRefresh > REFRESH_GAP_MS;
             if (refresh) lastRefresh = now;
             update(hostStart(feed), refresh);
@@ -318,7 +368,8 @@ final class FloatingHomeActionButtons {
             if (state == next) return;
             long now = SystemClock.uptimeMillis();
             // A scroll can flip between states quickly; the log is for the first minutes, so it is thinned out.
-            if (now - lastStateLog > 300L || next == S_FLOATING || next == S_REST) {
+            if (now - lastStateLog > 300L || next == S_FLOATING || next == S_REST
+                    || next == S_REST_GLASS) {
                 lastStateLog = now;
                 debug("state " + (state < 0 ? "-" : STATE_NAMES[state]) + " -> " + STATE_NAMES[next]
                         + " entries=" + entries.size() + " " + numbers);
@@ -329,6 +380,7 @@ final class FloatingHomeActionButtons {
         private void hide() {
             for (Entry entry : entries) {
                 if (entry.mirror != null) entry.mirror.setWanted(false);
+                entry.showReal();
             }
         }
 
@@ -611,6 +663,8 @@ final class FloatingHomeActionButtons {
                 }
                 mirror.place(entry.cx, entry.cy);
                 mirror.setWanted(true);
+                // Only once the copy is fully faded in, so there is never a moment with neither on screen.
+                if (mirror.fullyShown()) entry.hideReal();
             }
         }
 
@@ -990,6 +1044,10 @@ final class FloatingHomeActionButtons {
                 params.topMargin = top;
                 setLayoutParams(params);
             }
+        }
+
+        boolean fullyShown() {
+            return wanted && getParent() != null && getVisibility() == View.VISIBLE && getAlpha() >= 0.99f;
         }
 
         void setWanted(boolean on) {
