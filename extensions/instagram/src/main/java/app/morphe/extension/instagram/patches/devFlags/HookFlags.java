@@ -9,6 +9,7 @@ package app.morphe.extension.instagram.patches.devFlags;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import java.util.Map;
 import java.util.HashMap;
@@ -32,9 +33,10 @@ public class HookFlags {
     private static volatile Map<String, Object> extendedFlags = java.util.Collections.emptyMap();
     private static DeveloperOptions developerOptions = new DeveloperOptions();
 
-    // ig_android_modern_ui_edge_to_edge::is_floating_tab_bar_enabled. The liquid glass nav bar needs the screen to run
-    // under the bar, or there is only black to look through, so it asks for this unless the user chose in the flags list.
-    private static final String FLOATING_TAB_BAR = "126024::12";
+    // The liquid glass nav bar needs the screen to run under the bar, or there is only black to look through. So while it is
+    // on it asks for Instagram's floating tab bar and for the main screen to reach the bottom edge, unless the user chose.
+    private static final String FLOATING_TAB_BAR = "126024::12"; // ig_android_modern_ui_edge_to_edge::is_floating_tab_bar_enabled
+    private static final String EDGE_TO_EDGE_BOTTOM = "126024::2"; // ig_android_modern_ui_edge_to_edge::is_bottom_enabled_for_main_activity
     private static final String PROFILE_SUGGESTIONS = "33903::2"; // ig_account_discovery_launcher::self_profile_chaining_enabled
     private static final String SEARCH_SUGGESTIONS = "130063::0"; // ig_su_in_search_null_state_fbid::is_enabled
     private static final String LEGACY_SEARCH_SUGGESTIONS = "63806::0"; // ig_su_in_search_null_state::is_enabled
@@ -170,6 +172,14 @@ public class HookFlags {
         return flags;
     }
 
+    /** A flag the liquid glass nav bar wants on, unless the user chose it in the flags list. */
+    private static void liquidGlassDefault(Map<String, Boolean> choices, String key) {
+        boolean chosen = SettingsStatus.recommendedFlags && choices.containsKey(key);
+        if (chosen) return;
+        if (Pref.liquidGlassNavBar()) BOOL_FLAGS.put(key, true);
+        else BOOL_FLAGS.remove(key);
+    }
+
     public static void load() {
         Context context = Utils.getContext();
         if (context != null) {
@@ -190,11 +200,9 @@ public class HookFlags {
             if (SettingsStatus.recommendedFlags) {
                 BOOL_FLAGS.putAll(choices);
             }
-            boolean chosen = SettingsStatus.recommendedFlags && choices.containsKey(FLOATING_TAB_BAR);
-            if (!chosen) {
-                if (Pref.liquidGlassNavBar()) BOOL_FLAGS.put(FLOATING_TAB_BAR, true);
-                else BOOL_FLAGS.remove(FLOATING_TAB_BAR);
-            }
+            liquidGlassDefault(choices, FLOATING_TAB_BAR);
+            // the catalog says edge to edge is an Android 15+ feature
+            if (Build.VERSION.SDK_INT >= 35) liquidGlassDefault(choices, EDGE_TO_EDGE_BOTTOM);
         }
     }
 

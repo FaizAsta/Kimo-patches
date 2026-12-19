@@ -175,6 +175,7 @@ public final class LiquidGlassNavBar {
                     if (host.getBackground() != glass && glass != null && !glass.isBroken()) {
                         host.setBackground(glass);
                     }
+                    keepPlatesClear();
                     return;
                 }
                 release(); // the bar was thrown away and built again: find the new one
@@ -197,11 +198,15 @@ public final class LiquidGlassNavBar {
             original = bar.getBackground();
             boolean dark = (activity.getResources().getConfiguration().uiMode
                     & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-            float radius = radiusFor(bar, original);
-            glass = new LiquidGlassDrawable(bar, dark, radius);
+            // a bar as wide as the screen is Instagram's classic one: the glass floats inside it as a pill
+            int screenW = bar.getRootView().getWidth();
+            boolean wide = screenW > 0 && bar.getWidth() >= screenW * 0.98f;
+            float radius = wide ? -1f : radiusFor(original);
+            glass = new LiquidGlassDrawable(bar, dark, radius, wide);
             host = bar;
             bar.setBackground(glass);
             clearPlates(bar);
+            if (wide) clearWrappers(bar);
             KimoUtils.logger("LiquidGlass: attached to " + describe(activity.getResources(), bar));
         }
 
@@ -220,6 +225,37 @@ public final class LiquidGlassNavBar {
                 plates.add(c);
                 plateBackgrounds.add(bg);
                 c.setBackground(null);
+            }
+        }
+
+        /**
+         * A solid wrapper around the bar (as tall as the bar, a little more) would show as a black strip around the
+         * floating pill. Take its background off too.
+         */
+        private void clearWrappers(View bar) {
+            int limit = bar.getHeight() + Math.round(80 * bar.getResources().getDisplayMetrics().density);
+            ViewParent p = bar.getParent();
+            for (int i = 0; i < 4 && p instanceof View; i++) {
+                View wrapper = (View) p;
+                if (wrapper.getHeight() > limit) break;
+                Drawable bg = wrapper.getBackground();
+                if (bg != null) {
+                    plates.add(wrapper);
+                    plateBackgrounds.add(bg);
+                    wrapper.setBackground(null);
+                }
+                p = wrapper.getParent();
+            }
+        }
+
+        /** Instagram can put a solid background back on a plate or wrapper: take it off again. */
+        private void keepPlatesClear() {
+            for (int i = 0; i < plates.size(); i++) {
+                Drawable bg = plates.get(i).getBackground();
+                if (bg != null) {
+                    plateBackgrounds.set(i, bg);
+                    plates.get(i).setBackground(null);
+                }
             }
         }
 
@@ -246,9 +282,7 @@ public final class LiquidGlassNavBar {
         }
     }
 
-    private static float radiusFor(View bar, Drawable original) {
-        int screenW = bar.getRootView().getWidth();
-        if (screenW > 0 && bar.getWidth() >= screenW * 0.98f) return 0.5f; // an edge to edge bar is a plain box
+    private static float radiusFor(Drawable original) {
         if (original instanceof GradientDrawable) {
             float r = ((GradientDrawable) original).getCornerRadius();
             if (r > 0f) return r;

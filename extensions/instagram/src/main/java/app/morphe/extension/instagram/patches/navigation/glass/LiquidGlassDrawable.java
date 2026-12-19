@@ -11,12 +11,12 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.View;
@@ -33,10 +33,15 @@ import app.morphe.extension.crimera.KimoUtils;
 /**
  * A background that is liquid glass: it shows what is behind its view, blurred and bent at the rim.
  *
- * How it gets "what is behind": a RenderNode the size of the view records everything that is painted under the view
+ * How it gets "what is behind": a RenderNode the size of the glass records everything that is painted under it
  * (the window background, and at every level of the tree the siblings that come before the branch the view is in). The view
  * itself and everything above it is left out, so the icons of the bar are never part of their own backdrop. A RenderEffect
  * blurs that recording and, on Android 13+, an AGSL shader (LiquidGlassShader, the glass engine of Aula control) bends it.
+ *
+ * Floating: when the view is as wide as the screen (Instagram's classic bar, with the home indicator under it), the glass
+ * is not the whole view. It is a pill around the tabs, with a margin at the sides and the bar's own space for the home
+ * indicator left clear, so the bar floats. When Instagram's own floating bar is on, the view is already the pill and the
+ * glass fills it.
  *
  * Staying fresh without a render loop: the recording is redone in a pre-draw listener, which only runs when the window is
  * going to draw a frame anyway (a scroll, a video frame, an animation). Nothing is invalidated from here, so a screen that
@@ -53,25 +58,40 @@ public final class LiquidGlassDrawable extends Drawable {
     private static final float TINT_LIGHT_ALPHA = 0.30f;
     private static final float SATURATION = 1.25f;
 
+    // floating pill geometry, in dp
+    private static final float SIDE_MARGIN_DP = 12f;
+    private static final float TAB_PADDING_DP = 12f;
+    private static final float EDGE_DP = 4f;
+    private static final float MIN_PILL_DP = 40f;
+
     private final View host;
     private final float density;
     private final boolean dark;
-    private final float radiusPx; // <= 0: a pill (half the height)
+    private final float radiusPx;      // <= 0: a pill (half the height)
+    private final boolean floatInside; // the glass is a pill inside the view, not the whole view
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final RectF rect = new RectF();
+    private final Rect glass = new Rect();     // the glass, in the view's own pixels
+    private final Rect tabs = new Rect();
+    private final Rect scratch = new Rect();
     private final int[] hostLoc = new int[2];
     private final int[] otherLoc = new int[2];
 
     private RenderNode node;
     private int builtW = -1;
     private int builtH = -1;
+    private int builtX = Integer.MIN_VALUE;
+    private int builtY = Integer.MIN_VALUE;
     private boolean useShader;
     private boolean broken;
     private boolean recorded;
     private boolean recording;
+    private boolean geometryDirty = true;
+    private int geometryW = -1;
+    private int geometryH = -1;
 
     private ViewTreeObserver observer;
     private final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
@@ -89,20 +109,25 @@ public final class LiquidGlassDrawable extends Drawable {
             unlisten();
         }
     };
+    private final View.OnLayoutChangeListener layoutListener =
+            (v, l, t, r, b, ol, ot, or, ob) -> geometryDirty = true;
 
-    public LiquidGlassDrawable(View host, boolean dark, float radiusPx) {
+    public LiquidGlassDrawable(View host, boolean dark, float radiusPx, boolean floatInside) {
         this.host = host;
         this.density = host.getResources().getDisplayMetrics().density;
         this.dark = dark;
         this.radiusPx = radiusPx;
+        this.floatInside = floatInside;
         rimPaint.setStyle(Paint.Style.STROKE);
         host.addOnAttachStateChangeListener(attachListener);
+        host.addOnLayoutChangeListener(layoutListener);
         if (host.isAttachedToWindow()) listen();
     }
 
     /** Stops listening. Call when the drawable is taken off the view. */
     public void release() {
         host.removeOnAttachStateChangeListener(attachListener);
+        host.removeOnLayoutChangeListener(layoutListener);
         unlisten();
         if (node != null && Build.VERSION.SDK_INT >= 29) node.discardDisplayList();
         node = null;
@@ -120,11 +145,15 @@ public final class LiquidGlassDrawable extends Drawable {
         int w = b.width();
         int h = b.height();
         if (w <= 0 || h <= 0) return;
-        float r = effectiveRadius(w, h);
+        updateGeometry(w, h);
+        int gw = glass.width();
+        int gh = glass.height();
+        if (gw <= 0 || gh <= 0) return;
+        float r = effectiveRadius(gw, gh);
 
         if (!broken && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
             try {
-                drawGlass(canvas, b, w, h, r);
+                drawGlass(canvas, b, gw, gh, r);
                 return;
             } catch (Throwable t) {
                 broken = true;
@@ -147,25 +176,94 @@ public final class LiquidGlassDrawable extends Drawable {
         return PixelFormat.TRANSLUCENT;
     }
 
+    // ------------------------------------------------------------------------------------------------ geometry
+
+    /** Where the glass is inside the view: all of it, or (floating) a pill around the tabs. */
+    private void updateGeometry(int w, int h) {
+        if (!geometryDirty && w == geometryW && h == geometryH) return;
+        geometryDirty = false;
+        geometryW = w;
+        geometryH = h;
+        if (!floatInside) {
+            glass.set(0, 0, w, h);
+            return;
+        }
+        int margin = Math.round(SIDE_MARGIN_DP * density);
+        int edge = Math.round(EDGE_DP * density);
+        int top;
+        int bottom;
+        if (tabsBounds()) {
+            int pad = Math.round(TAB_PADDING_DP * density);
+            top = Math.max(edge, tabs.top - pad);
+            bottom = Math.min(h - edge, tabs.bottom + pad);
+        } else {
+            // no tabs found: the top part of the bar, above the space of the home indicator
+            int inset = bottomInset();
+            top = edge;
+            bottom = Math.max(top + Math.round(56 * density), h - inset - edge);
+            bottom = Math.min(bottom, h - edge);
+        }
+        if (bottom - top < MIN_PILL_DP * density || w - 2 * margin < MIN_PILL_DP * density) {
+            glass.set(0, 0, w, h); // too small to float: the whole view
+            return;
+        }
+        glass.set(margin, top, w - margin, bottom);
+    }
+
+    private int bottomInset() {
+        try {
+            android.view.WindowInsets insets = host.getRootWindowInsets();
+            if (insets != null) return Math.max(0, insets.getSystemWindowInsetBottom());
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    /** The union of everything tappable in the view (the tabs), in the view's pixels. False if there is none. */
+    private boolean tabsBounds() {
+        if (!(host instanceof ViewGroup)) return false;
+        tabs.setEmpty();
+        boolean[] any = {false};
+        collectTabs((ViewGroup) host, (ViewGroup) host, any);
+        return any[0];
+    }
+
+    private void collectTabs(ViewGroup root, ViewGroup group, boolean[] any) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View c = group.getChildAt(i);
+            if (c.getVisibility() != View.VISIBLE || c.getWidth() <= 0 || c.getHeight() <= 0) continue;
+            boolean tappable = c.isClickable() || c.getContentDescription() != null;
+            if (tappable && (c.getHeight() < root.getHeight() * 0.9f || c.getWidth() < root.getWidth() * 0.9f)) {
+                scratch.set(0, 0, c.getWidth(), c.getHeight());
+                root.offsetDescendantRectToMyCoords(c, scratch);
+                if (any[0]) tabs.union(scratch);
+                else tabs.set(scratch);
+                any[0] = true;
+            } else if (c instanceof ViewGroup) {
+                collectTabs(root, (ViewGroup) c, any);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------ glass
 
     @RequiresApi(31)
-    private void drawGlass(Canvas canvas, Rect b, int w, int h, float r) {
+    private void drawGlass(Canvas canvas, Rect b, int gw, int gh, float r) {
         if (node == null) node = new RenderNode("kimoLiquidGlass");
-        if (w != builtW || h != builtH) build(w, h, r);
-        if (!recorded) record(w, h);
+        if (gw != builtW || gh != builtH) build(gw, gh, r);
+        if (!recorded || glass.left != builtX || glass.top != builtY) record(gw, gh);
 
         int save = canvas.save();
-        canvas.translate(b.left, b.top);
+        canvas.translate(b.left + glass.left, b.top + glass.top);
         if (!useShader) {
             // blur only: the shader is what cuts the rounded shape, so without it the box is clipped here
-            rect.set(0, 0, w, h);
+            rect.set(0, 0, gw, gh);
             clipPath.rewind();
             clipPath.addRoundRect(rect, r, r, Path.Direction.CW);
             canvas.clipPath(clipPath);
         }
         canvas.drawRenderNode(node);
-        if (!useShader) drawRim(canvas, w, h, r);
+        if (!useShader) drawRim(canvas, gw, gh, r);
         canvas.restoreToCount(save);
     }
 
@@ -233,7 +331,7 @@ public final class LiquidGlassDrawable extends Drawable {
         int tint = dark ? TINT_DARK : TINT_LIGHT;
         fillPaint.setColor(tint);
         fillPaint.setAlpha(Math.round((dark ? 0.62f : 0.55f) * 255f));
-        rect.set(b);
+        rect.set(b.left + glass.left, b.top + glass.top, b.left + glass.right, b.top + glass.bottom);
         canvas.drawRoundRect(rect, r, r, fillPaint);
         rimPaint.setStrokeWidth(Math.max(1f, density));
         rimPaint.setColor(whiteRim(0x40));
@@ -287,6 +385,8 @@ public final class LiquidGlassDrawable extends Drawable {
     private void record(int w, int h) {
         if (recording) return;
         recording = true;
+        builtX = glass.left;
+        builtY = glass.top;
         Canvas c = node.beginRecording(w, h);
         try {
             paintBackdrop(c, w, h);
@@ -298,12 +398,14 @@ public final class LiquidGlassDrawable extends Drawable {
     }
 
     /**
-     * Paints what lies under the view into c, in the view's own pixels: for every ancestor from the window down, its
+     * Paints what lies under the glass into c, in the glass's own pixels: for every ancestor from the window down, its
      * background, then the siblings that come before the branch the view is in. Anything that is not on screen under
-     * the view is skipped.
+     * the glass is skipped.
      */
     private void paintBackdrop(Canvas c, int w, int h) {
         host.getLocationInWindow(hostLoc);
+        hostLoc[0] += glass.left;
+        hostLoc[1] += glass.top;
         ArrayList<View> chain = new ArrayList<>();
         View v = host;
         while (v != null) {
@@ -333,7 +435,7 @@ public final class LiquidGlassDrawable extends Drawable {
                 sibling.getLocationInWindow(otherLoc);
                 int dx = otherLoc[0] - hostLoc[0];
                 int dy = otherLoc[1] - hostLoc[1];
-                // not under the view at all
+                // not under the glass at all
                 if (dx >= w || dy >= h || dx + sibling.getWidth() <= 0 || dy + sibling.getHeight() <= 0) continue;
                 int save = c.save();
                 c.translate(dx, dy);
