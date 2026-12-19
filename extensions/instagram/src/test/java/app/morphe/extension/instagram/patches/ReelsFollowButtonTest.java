@@ -34,6 +34,8 @@ public class ReelsFollowButtonTest {
     public void matchesOnlyThePlainFollowLabel() {
         assertTrue(ReelsFollowButton.isFollowLabel("Follow"));
         assertTrue(ReelsFollowButton.isFollowLabel("  FOLLOW "));
+        assertTrue(ReelsFollowButton.isFollowLabel("• Follow"));
+        assertTrue(ReelsFollowButton.isFollowLabel("· Follow ·"));
         assertFalse(ReelsFollowButton.isFollowLabel("Following"));
         assertFalse(ReelsFollowButton.isFollowLabel("Follow back"));
         assertFalse(ReelsFollowButton.isFollowLabel(""));

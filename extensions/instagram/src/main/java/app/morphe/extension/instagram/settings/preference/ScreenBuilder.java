@@ -621,6 +621,11 @@ public class ScreenBuilder {
                     str("kimo_hide_reels_follow_button_desc"),
                     Settings.HIDE_REELS_FOLLOW_BUTTON
             );
+            addPreference(helper.buttonPreference(
+                    str("kimo_copy_reels_layout"),
+                    str("kimo_copy_reels_layout_desc"),
+                    "kimo_copy_reels_layout"
+            ));
         }
         if (SettingsStatus.hideLikes) {
             addPreference(

@@ -7,7 +7,7 @@
 package app.morphe.extension.instagram.settings.preference.widgets;
 
 import android.content.Context;
-import android.graphics.Typeface;
+import android.os.Build;
 import android.preference.PreferenceCategory;
 import android.util.AttributeSet;
 import android.util.TypedValue;
@@ -37,8 +37,15 @@ public class CategoryPref extends PreferenceCategory {
     @Override
     protected View onCreateView(ViewGroup parent) {
         TextView title = new TextView(getContext());
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        // A small label above its rows: quiet, capitalised and spaced out, never bold.
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        title.setTypeface(InstagramPreferenceStyle.medium(title.getTypeface()));
+        title.setAllCaps(true);
+        title.setLetterSpacing(0.08f);
+        title.setIncludeFontPadding(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            title.setAccessibilityHeading(true);
+        }
         applyCategoryStyle(title);
         title.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -51,18 +58,19 @@ public class CategoryPref extends PreferenceCategory {
     protected void onBindView(View view) {
         TextView title = (TextView) view;
         title.setText(getTitle());
-        title.setTextColor(InstagramPreferenceStyle.primaryTextColor());
+        title.setTextColor(InstagramPreferenceStyle.secondaryTextColor());
         applyCategoryStyle(title);
         title.setEnabled(isEnabled());
     }
 
     private void applyCategoryStyle(TextView title) {
-        int topPadding = firstCategory ? 20 : 30;
+        int topPadding = firstCategory ? 24 : 40;
+        int gutter = InstagramPreferenceStyle.dp(getContext(), InstagramPreferenceStyle.GUTTER_DP);
         title.setPadding(
-                InstagramPreferenceStyle.dp(getContext(), 15),
+                gutter,
                 InstagramPreferenceStyle.dp(getContext(), topPadding),
-                InstagramPreferenceStyle.dp(getContext(), 15),
-                InstagramPreferenceStyle.dp(getContext(), 10)
+                gutter,
+                InstagramPreferenceStyle.dp(getContext(), 8)
         );
         title.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
     }

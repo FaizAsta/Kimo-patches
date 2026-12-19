@@ -14,6 +14,7 @@ import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
 
+import app.morphe.extension.instagram.patches.ReelsFollowButton;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.instagram.patches.customise.emoji.EmojiFontStorage;
@@ -119,6 +120,9 @@ public class ButtonPref extends Preference {
 
                     } else if (key.equals("view_deleted_messages")) {
                         SavedMessagesHook.openDeletedMessages(context);
+
+                    } else if (key.equals("kimo_copy_reels_layout")) {
+                        ReelsFollowButton.copyLayoutToClipboard(context);
 
                     } else if (isFragmentNavigation(key)) {
                         FragmentHook.startFragment(key);

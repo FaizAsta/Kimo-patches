@@ -9,19 +9,18 @@ package app.morphe.extension.instagram.settings.preference.widgets;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.content.res.Configuration;
+import android.content.res.ColorStateList;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.preference.Preference;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -51,13 +50,28 @@ public final class InstagramPreferenceStyle {
     private static final String TAG_RESULT_CATEGORY_ICON = "kimo_instagram_search_result_category_icon";
     private static final String TAG_SWITCH = "kimo_instagram_pref_switch";
     private static final String TAG_TRAILING = "kimo_instagram_pref_trailing";
-    private static final String IGDS_SWITCH_CLASS_NAME =
-            "com.instagram.igds.components.switchbutton.IgdsSwitch";
 
     public static final int TRAILING_NONE = 0;
     public static final int TRAILING_SWITCH = 1;
     public static final int TRAILING_CHEVRON = 2;
     private static final int TRAILING_CHECK = 3;
+
+    // Layout grid, in dp. Text, icons and rules all start on the same gutter.
+    public static final int GUTTER_DP = 20;
+    // Where the back arrow sits so that its glyph lines up with the gutter.
+    public static final int TOOLBAR_EDGE_DP = 18;
+    public static final int SEARCH_HEIGHT_DP = 44;
+    private static final int ROW_VERTICAL_DP = 14;
+    private static final int ROW_MIN_DP = 56;
+    private static final int ROW_MIN_WITH_SUMMARY_DP = 64;
+    private static final int ICON_DP = 20;
+    private static final int ICON_GAP_DP = 16;
+    private static final int SWITCH_WIDTH_DP = 40;
+    private static final int SWITCH_HEIGHT_DP = 24;
+    private static final int SWITCH_GAP_DP = 16;
+    private static final float TITLE_SP = 16f;
+    private static final float SUMMARY_SP = 13f;
+    private static final float SUMMARY_LINE_SPACING = 1.2f;
 
     private InstagramPreferenceStyle() {
     }
@@ -66,14 +80,6 @@ public final class InstagramPreferenceStyle {
         return layoutDirection == View.LAYOUT_DIRECTION_RTL
                 ? UI.DRAWABLE_CHEVRON_RIGHT_RTL
                 : UI.DRAWABLE_CHEVRON_RIGHT;
-    }
-
-    private static int topPaddingDp(int trailingType, boolean hasSummary) {
-        return hasSummary || trailingType == TRAILING_SWITCH ? 10 : 15;
-    }
-
-    private static int bottomPaddingDp(int trailingType, boolean hasSummary) {
-        return hasSummary || trailingType == TRAILING_SWITCH ? 20 : 15;
     }
 
     public static int dp(Context context, float value) {
@@ -105,10 +111,7 @@ public final class InstagramPreferenceStyle {
         backParams.gravity = Gravity.CENTER_VERTICAL;
         back.setLayoutParams(backParams);
 
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, isRootSettings ? 25 : 20);
-        title.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        title.setIncludeFontPadding(false);
-        title.setMaxLines(1);
+        styleToolbarTitle(title, isRootSettings);
         if (!isRootSettings) {
             title.setAutoSizeTextTypeUniformWithConfiguration(
                     18, 20, 1, TypedValue.COMPLEX_UNIT_SP);
@@ -118,6 +121,24 @@ public final class InstagramPreferenceStyle {
         titleParams.gravity = Gravity.CENTER_VERTICAL;
         titleParams.leftMargin = dp(context, 7);
         title.setLayoutParams(titleParams);
+    }
+
+    /** One weight and one size per level, so every Kimo screen header reads the same. */
+    public static void styleToolbarTitle(TextView title, boolean isRootSettings) {
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, isRootSettings ? 24 : 20);
+        title.setTypeface(medium(title.getTypeface()));
+        title.setLetterSpacing(-0.01f);
+        title.setIncludeFontPadding(false);
+        title.setMaxLines(1);
+    }
+
+    /** Medium weight of the current family, so a custom font is kept where the platform allows it. */
+    static Typeface medium(Typeface base) {
+        Typeface family = base != null ? base : Typeface.DEFAULT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return Typeface.create(family, 500, false);
+        }
+        return Typeface.create("sans-serif-medium", Typeface.NORMAL);
     }
 
     /** Matches platform preference dialogs to Instagram's resolved theme. */
@@ -143,9 +164,9 @@ public final class InstagramPreferenceStyle {
                 + 587 * Color.green(themedBackground)
                 + 114 * Color.blue(themedBackground);
         if (luminance < 128000) {
-            return Color.rgb(43, 48, 54);
+            return Color.rgb(28, 28, 28);
         }
-        return Color.rgb(241, 242, 246);
+        return Color.rgb(242, 242, 242);
     }
 
     public static int primaryTextColor() {
@@ -158,6 +179,27 @@ public final class InstagramPreferenceStyle {
 
     public static int disabledTextColor() {
         return UI.getThemedColour("igds_color_separator");
+    }
+
+    /** The rule colour: Instagram's separator, a little softer so rules stay quiet next to text. */
+    public static int hairlineColor() {
+        int separator = UI.getThemedColour("igds_color_separator");
+        return Color.argb(
+                Math.round(Color.alpha(separator) * 0.75f),
+                Color.red(separator),
+                Color.green(separator),
+                Color.blue(separator)
+        );
+    }
+
+    /** A rule is one device pixel, two on dense screens, whatever the dp scale. */
+    public static int hairlinePx(Context context) {
+        return Math.max(1, Math.round(context.getResources().getDisplayMetrics().density / 2f));
+    }
+
+    /** A plain row container that draws the same bottom rule as the standard rows. */
+    public static LinearLayout createRowContainer(Context context) {
+        return new RuleRow(context);
     }
 
     private static void alignTextToLocaleStart(TextView textView) {
@@ -192,18 +234,23 @@ public final class InstagramPreferenceStyle {
         PreferenceRow row = new PreferenceRow(context, trailingType);
         row.setOrientation(trailingType == TRAILING_SWITCH ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(context, 15), dp(context, 10), dp(context, 15), dp(context, 10));
+        row.setPadding(dp(context, GUTTER_DP), dp(context, ROW_VERTICAL_DP),
+                dp(context, GUTTER_DP), dp(context, ROW_VERTICAL_DP));
+        row.setMinimumHeight(dp(context, ROW_MIN_DP));
         row.setBackgroundColor(backgroundColor());
         row.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        if(iconResName!=null){
+        if (iconResName != null) {
             row.setIcon(iconResName);
         }
 
         if (trailingType == TRAILING_SWITCH) {
+            // The whole row is the tap target, so the press highlight covers all of it.
+            row.setPressedHighlightEnabled(true);
+
             LinearLayout titleRow = new LinearLayout(context);
             titleRow.setOrientation(LinearLayout.HORIZONTAL);
             titleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -211,41 +258,30 @@ public final class InstagramPreferenceStyle {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
             ));
-            row.setHighlightView(titleRow);
 
-            TextView title = new TextView(context);
-            title.setTag(TAG_TITLE);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-            title.setTextColor(primaryTextColor());
-            title.setIncludeFontPadding(true);
-            title.setSingleLine(false);
-            alignTextToLocaleStart(title);
+            TextView title = createTitle(context);
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                     0,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     1f
             );
-            titleParams.setMarginEnd(dp(context, 14));
+            titleParams.setMarginEnd(dp(context, SWITCH_GAP_DP));
             titleRow.addView(title, titleParams);
 
-            CompoundButton switchView = createNativeSwitch(nativeSwitchContext(context));
-            switchView.setClickable(false);
-            switchView.setFocusable(false);
+            MonoSwitch switchView = new MonoSwitch(context);
             switchView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             switchView.setTag(TAG_SWITCH);
-            titleRow.addView(switchView, new LinearLayout.LayoutParams(dp(context, 52), dp(context, 32)));
+            titleRow.addView(switchView, new LinearLayout.LayoutParams(
+                    dp(context, SWITCH_WIDTH_DP), dp(context, SWITCH_HEIGHT_DP)));
 
-            TextView summary = new TextView(context);
-            summary.setTag(TAG_SUMMARY);
-            summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            summary.setTextColor(secondaryTextColor());
-            summary.setLineSpacing(dp(context, 1), 1.0f);
-            alignTextToLocaleStart(summary);
-            summary.setPadding(0, dp(context, 10), 0, 0);
-            row.addView(summary, new LinearLayout.LayoutParams(
+            // The description stops short of the switch, so its lines never run underneath it.
+            TextView summary = createSummary(context);
+            LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-            ));
+            );
+            summaryParams.setMarginEnd(dp(context, SWITCH_WIDTH_DP + SWITCH_GAP_DP));
+            row.addView(summary, summaryParams);
 
             return row;
         }
@@ -260,29 +296,14 @@ public final class InstagramPreferenceStyle {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f
         );
-        textParams.setMarginEnd(dp(context, 14));
+        textParams.setMarginEnd(dp(context, SWITCH_GAP_DP));
         row.addView(textColumn, textParams);
 
-        TextView title = new TextView(context);
-        title.setTag(TAG_TITLE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        title.setTextColor(primaryTextColor());
-        title.setIncludeFontPadding(true);
-        title.setSingleLine(false);
-        alignTextToLocaleStart(title);
-        textColumn.addView(title, new LinearLayout.LayoutParams(
+        textColumn.addView(createTitle(context), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
-
-        TextView summary = new TextView(context);
-        summary.setTag(TAG_SUMMARY);
-        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        summary.setTextColor(secondaryTextColor());
-        summary.setLineSpacing(dp(context, 1), 1.0f);
-        alignTextToLocaleStart(summary);
-        summary.setPadding(0, dp(context, 10), 0, 0);
-        textColumn.addView(summary, new LinearLayout.LayoutParams(
+        textColumn.addView(createSummary(context), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
@@ -298,10 +319,34 @@ public final class InstagramPreferenceStyle {
                     "igds_color_secondary_icon"
             );
             trailing.setScaleType(ImageView.ScaleType.CENTER);
-            row.addView(trailing, new LinearLayout.LayoutParams(dp(context, 22), dp(context, 34)));
+            trailing.setAlpha(0.7f);
+            row.addView(trailing, new LinearLayout.LayoutParams(dp(context, 16), dp(context, 34)));
         }
 
         return row;
+    }
+
+    private static TextView createTitle(Context context) {
+        TextView title = new TextView(context);
+        title.setTag(TAG_TITLE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
+        title.setTextColor(primaryTextColor());
+        title.setIncludeFontPadding(false);
+        title.setSingleLine(false);
+        alignTextToLocaleStart(title);
+        return title;
+    }
+
+    private static TextView createSummary(Context context) {
+        TextView summary = new TextView(context);
+        summary.setTag(TAG_SUMMARY);
+        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, SUMMARY_SP);
+        summary.setTextColor(secondaryTextColor());
+        summary.setLineSpacing(0f, SUMMARY_LINE_SPACING);
+        summary.setIncludeFontPadding(false);
+        alignTextToLocaleStart(summary);
+        summary.setPadding(0, dp(context, 4), 0, 0);
+        return summary;
     }
 
     public static View createSearchResultView(Context context) {
@@ -330,18 +375,17 @@ public final class InstagramPreferenceStyle {
             categoryIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             categoryIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
-                    dp(context, 16),
-                    dp(context, 16)
+                    dp(context, 14),
+                    dp(context, 14)
             );
             iconParams.setMarginEnd(dp(context, 6));
             categoryRow.addView(categoryIcon, iconParams);
 
             TextView category = new TextView(context);
             category.setTag(TAG_RESULT_CATEGORY);
-            category.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            category.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             category.setTextColor(secondaryTextColor());
-            category.setIncludeFontPadding(true);
-            category.setLineSpacing(dp(context, 1), 1.0f);
+            category.setIncludeFontPadding(false);
             alignTextToLocaleStart(category);
             category.setMaxLines(1);
             category.setEllipsize(TextUtils.TruncateAt.END);
@@ -430,7 +474,7 @@ public final class InstagramPreferenceStyle {
             categoryRow.setVisibility(hasCategory ? View.VISIBLE : View.GONE);
             categoryRow.setPaddingRelative(
                     0,
-                    dp(context, hasDescription ? 4 : 10),
+                    dp(context, hasDescription ? 6 : 4),
                     0,
                     0
             );
@@ -454,7 +498,7 @@ public final class InstagramPreferenceStyle {
         if (view instanceof PreferenceRow) {
             PreferenceRow row = (PreferenceRow) view;
             row.setHasSummary(hasDescription || hasCategory);
-            int verticalPadding = dp(context, 15);
+            int verticalPadding = dp(context, ROW_VERTICAL_DP);
             row.setPadding(row.getPaddingLeft(), verticalPadding,
                     row.getPaddingRight(), verticalPadding);
         }
@@ -494,8 +538,13 @@ public final class InstagramPreferenceStyle {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(context, 56));
         row.setPadding(dp(context, 12), dp(context, 4), dp(context, 8), dp(context, 4));
+        row.setRuleVisible(false);
 
         CheckBox checkBox = new CheckBox(context);
+        checkBox.setButtonTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, new int[0]},
+                new int[]{primaryTextColor(), secondaryTextColor()}
+        ));
         checkBox.setClickable(false);
         checkBox.setFocusable(false);
         checkBox.setGravity(Gravity.CENTER);
@@ -516,7 +565,7 @@ public final class InstagramPreferenceStyle {
 
         TextView titleView = new TextView(context);
         titleView.setText(title);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, TITLE_SP);
         titleView.setTextColor(primaryTextColor());
         titleView.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
@@ -579,30 +628,11 @@ public final class InstagramPreferenceStyle {
             boolean checked,
             boolean animate
     ) {
-        if (!animate || switchView.isChecked() == checked) {
-            switchView.setChecked(checked);
+        if (animate && switchView instanceof MonoSwitch) {
+            ((MonoSwitch) switchView).setCheckedAnimated(checked);
             return;
         }
-
-        try {
-            switchView.getClass()
-                    .getMethod("setCheckedAnimated", boolean.class)
-                    .invoke(switchView, checked);
-        } catch (ReflectiveOperationException ignored) {
-            switchView.setChecked(checked);
-        }
-    }
-
-    private static Context nativeSwitchContext(Context context) {
-        Configuration overrideConfiguration = new Configuration();
-        overrideConfiguration.uiMode = UI.isDarkMode()
-                ? Configuration.UI_MODE_NIGHT_YES
-                : Configuration.UI_MODE_NIGHT_NO;
-
-        ContextThemeWrapper switchContext = new ContextThemeWrapper(context, 0);
-        switchContext.applyOverrideConfiguration(overrideConfiguration);
-        switchContext.getTheme().setTo(context.getTheme());
-        return switchContext;
+        switchView.setChecked(checked);
     }
 
     public static boolean useMaterialSwitchStyle(View view, boolean original) {
@@ -619,19 +649,6 @@ public final class InstagramPreferenceStyle {
         return original;
     }
 
-    private static CompoundButton createNativeSwitch(Context context) {
-        try {
-            CompoundButton switchView = Class
-                    .forName(IGDS_SWITCH_CLASS_NAME, true, context.getClassLoader())
-                    .asSubclass(CompoundButton.class)
-                    .getConstructor(Context.class)
-                    .newInstance(context);
-            return switchView;
-        } catch (ReflectiveOperationException | ClassCastException exception) {
-            throw new IllegalStateException("Unable to create Instagram's IgdsSwitch", exception);
-        }
-    }
-
     public static void bindSwitchAccessibility(View view, boolean checked) {
         if (view instanceof PreferenceRow) {
             ((PreferenceRow) view).setSwitchAccessibilityChecked(checked);
@@ -639,37 +656,60 @@ public final class InstagramPreferenceStyle {
     }
 
     public static boolean consumeSwitchClickAllowed(View view) {
-        if (view instanceof PreferenceRow) {
-            return ((PreferenceRow) view).consumeSwitchClickAllowed();
-        }
+        // The whole row toggles the switch, wherever the tap lands.
         return true;
     }
 
-    private static class PreferenceRow extends LinearLayout {
+    /** A row that closes with a one pixel rule, running from gutter to gutter. */
+    private static class RuleRow extends LinearLayout {
+        private final Paint rulePaint = new Paint();
+        private boolean ruleVisible = true;
+        private final int ruleColor;
+
+        RuleRow(Context context) {
+            super(context);
+            ruleColor = hairlineColor();
+            setWillNotDraw(false);
+        }
+
+        void setRuleVisible(boolean visible) {
+            if (ruleVisible == visible) {
+                return;
+            }
+            ruleVisible = visible;
+            invalidate();
+        }
+
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+            if (!ruleVisible) {
+                return;
+            }
+            int inset = dp(getContext(), GUTTER_DP);
+            int thickness = hairlinePx(getContext());
+            rulePaint.setColor(ruleColor);
+            canvas.drawRect(inset, getHeight() - thickness, getWidth() - inset, getHeight(), rulePaint);
+        }
+    }
+
+    private static class PreferenceRow extends RuleRow {
         private final Paint pressedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Rect switchHitRect = new Rect();
         private final int trailingType;
         private View highlightView;
         private boolean pressedHighlightEnabled;
         private boolean pressedHighlightAllowed;
-        private boolean switchClickAllowed = true;
         private boolean drawPressedHighlight;
         private boolean drawDragHighlight;
         private int dragOverlayColor;
         private boolean switchAccessibilityChecked;
         private ImageView iconView;
 
-
         PreferenceRow(Context context, int trailingType) {
-            this(context, trailingType, null);
-        }
-
-        PreferenceRow(Context context, int trailingType, String iconResName) {
             super(context);
             this.trailingType = trailingType;
             setOrientation(LinearLayout.HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
-            setWillNotDraw(false);
             if (trailingType == TRAILING_CHECK) {
                 setOutlineProvider(ViewOutlineProvider.BOUNDS);
                 setClipToOutline(false);
@@ -679,19 +719,18 @@ public final class InstagramPreferenceStyle {
         private void initIconView(Context context) {
             iconView = new ImageView(context);
 
-            int iconSize = dp(context, 24);
+            int iconSize = dp(context, ICON_DP);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(iconSize, iconSize);
-
-            params.setMarginStart(dp(context, 16));
-            params.setMarginEnd(dp(context, 16));
+            params.setMarginEnd(dp(context, ICON_GAP_DP));
             iconView.setLayoutParams(params);
 
             iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(iconView, 0);
         }
 
         void setIcon(String iconResName) {
-            int horizontalPadding = dp(getContext(), iconResName != null ? 10 : 15);
+            int horizontalPadding = dp(getContext(), GUTTER_DP);
             setPadding(horizontalPadding, getPaddingTop(), horizontalPadding, getPaddingBottom());
             if (iconResName == null) {
                 if (iconView != null) {
@@ -703,7 +742,8 @@ public final class InstagramPreferenceStyle {
             if (iconView == null) {
                 initIconView(getContext());
             }
-            UI.setThemedIcon(iconView, iconResName);
+            // Icons are secondary to the label, so they take the muted colour.
+            UI.setThemedIcon(iconView, iconResName, "igds_color_secondary_icon");
             iconView.setVisibility(View.VISIBLE);
         }
 
@@ -752,10 +792,9 @@ public final class InstagramPreferenceStyle {
         }
 
         void setHasSummary(boolean hasSummary) {
-            int topPadding = dp(getContext(), topPaddingDp(trailingType, hasSummary));
-            int bottomPadding = dp(getContext(), bottomPaddingDp(trailingType, hasSummary));
-            setMinimumHeight(dp(getContext(), hasSummary ? 80 : 64));
-            setPadding(getPaddingLeft(), topPadding, getPaddingRight(), bottomPadding);
+            int vertical = dp(getContext(), ROW_VERTICAL_DP);
+            setMinimumHeight(dp(getContext(), hasSummary ? ROW_MIN_WITH_SUMMARY_DP : ROW_MIN_DP));
+            setPadding(getPaddingLeft(), vertical, getPaddingRight(), vertical);
         }
 
         @Override
@@ -785,8 +824,7 @@ public final class InstagramPreferenceStyle {
         public boolean dispatchTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                pressedHighlightAllowed = shouldDrawPressedHighlight(event.getX(), event.getY());
-                switchClickAllowed = shouldHandleSwitchClick(event.getY());
+                pressedHighlightAllowed = pressedHighlightEnabled && isEnabled();
             } else if (action == MotionEvent.ACTION_CANCEL) {
                 pressedHighlightAllowed = false;
                 setDrawPressedHighlight(false);
@@ -815,44 +853,6 @@ public final class InstagramPreferenceStyle {
                 canvas.drawRect(0, top, getWidth(), bottom, pressedPaint);
             }
             super.dispatchDraw(canvas);
-        }
-
-        private boolean shouldDrawPressedHighlight(float x, float y) {
-            if (!pressedHighlightEnabled || !isEnabled()) {
-                return false;
-            }
-
-            if (trailingType != TRAILING_SWITCH) {
-                return true;
-            }
-
-            if (highlightView == null || y < highlightTop() || y > highlightBottom()) {
-                return false;
-            }
-
-            // Highlight the switch row when its text area is pressed, but never when the
-            // switch itself is tapped; the switch provides its own touch feedback.
-            View excludedView = findViewWithTag(TAG_SWITCH);
-            if (excludedView == null) {
-                return true;
-            }
-
-            int horizontalSlop = dp(getContext(), 10);
-            int verticalSlop = dp(getContext(), 3);
-            switchHitRect.set(0, 0, excludedView.getWidth(), excludedView.getHeight());
-            offsetDescendantRectToMyCoords(excludedView, switchHitRect);
-            switchHitRect.inset(-horizontalSlop, -verticalSlop);
-            return !switchHitRect.contains(Math.round(x), Math.round(y));
-        }
-
-        private boolean shouldHandleSwitchClick(float y) {
-            return trailingType != TRAILING_SWITCH || highlightView == null || (y >= highlightTop() && y <= highlightBottom());
-        }
-
-        private boolean consumeSwitchClickAllowed() {
-            boolean allowed = switchClickAllowed;
-            switchClickAllowed = true;
-            return allowed;
         }
 
         private int highlightTop() {

@@ -6,13 +6,20 @@
 
 package app.morphe.extension.instagram.patches;
 
+import static app.morphe.extension.instagram.utils.IgStr.str;
+
 import android.app.Activity;
 import android.app.Application;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.util.SparseIntArray;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.TextView;
 
@@ -21,8 +28,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import app.morphe.extension.instagram.settings.ActivityHook;
 import app.morphe.extension.instagram.utils.Pref;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 
 /**
  * Hides the follow button in the Reels author row.
@@ -45,11 +54,18 @@ public final class ReelsFollowButton {
     // A follow button is a small control. Anything bigger is a row that only has the button inside it.
     private static final int MAX_WIDTH_DIVISOR = 2;
     private static final int MAX_HEIGHT_DIVISOR = 8;
+    // The pill around a label is only a little bigger than the label itself.
+    private static final int MAX_PILL_EXTRA_WIDTH_DP = 48;
+    private static final int MAX_PILL_EXTRA_HEIGHT_DP = 24;
+
+    private static final int MAX_DUMP_LINES = 1200;
+    private static final int MAX_DUMP_CHARS = 90_000;
 
     private static final SparseIntArray ID_FLAGS = new SparseIntArray();
     private static final Map<View, Integer> HIDDEN = new WeakHashMap<>();
     private static final Map<Activity, Watcher> WATCHERS = new WeakHashMap<>();
 
+    private static WeakReference<Activity> lastAppActivity = new WeakReference<>(null);
     private static boolean initialized;
 
     private ReelsFollowButton() {
@@ -76,6 +92,9 @@ public final class ReelsFollowButton {
 
     private static void watch(Activity activity) {
         try {
+            if (!ActivityHook.isKimo(activity)) {
+                lastAppActivity = new WeakReference<>(activity);
+            }
             Watcher watcher = WATCHERS.get(activity);
             if (watcher == null) {
                 watcher = new Watcher(activity);
@@ -120,7 +139,7 @@ public final class ReelsFollowButton {
         int flags = flagsFor(view, resources);
         boolean clips = insideClips || (flags & FLAG_CLIPS) != 0;
         if (clips && isFollowButton(view, flags) && isButtonSized(view, rootWidth, rootHeight)) {
-            hide(view);
+            hide(buttonChrome(view, resources.getDisplayMetrics().density));
             return;
         }
 
@@ -133,10 +152,30 @@ public final class ReelsFollowButton {
         }
     }
 
+    /**
+     * The view to hide for a match. A label usually sits in a pill that draws the border and background,
+     * and hiding only the label would leave an empty pill behind.
+     */
+    private static View buttonChrome(View label, float density) {
+        View target = label;
+        ViewParent parent = label.getParent();
+        while (parent instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) parent;
+            boolean snug = group.getChildCount() <= 2
+                    && group.getWidth() - target.getWidth() <= MAX_PILL_EXTRA_WIDTH_DP * density
+                    && group.getHeight() - target.getHeight() <= MAX_PILL_EXTRA_HEIGHT_DP * density;
+            if (!group.isClickable() || !snug) break;
+            target = group;
+            parent = group.getParent();
+        }
+        return target;
+    }
+
     private static boolean isFollowButton(View view, int flags) {
         if ((flags & FLAG_FOLLOW) != 0) return true;
-        // Some buttons have no useful id, so a plain "Follow" label counts too.
-        return view instanceof TextView && isFollowLabel(((TextView) view).getText());
+        // Some buttons have no useful id, so a plain "Follow" label or description counts too.
+        if (view instanceof TextView && isFollowLabel(((TextView) view).getText())) return true;
+        return isFollowLabel(view.getContentDescription());
     }
 
     private static boolean isButtonSized(View view, int rootWidth, int rootHeight) {
@@ -197,9 +236,134 @@ public final class ReelsFollowButton {
                 && !lower.contains("unfollow");
     }
 
-    /** Whether a button label is exactly the English word "Follow". */
+    /** Whether a label is the English word "Follow", ignoring a bullet or other punctuation around it. */
     static boolean isFollowLabel(CharSequence text) {
-        return text != null && "follow".equalsIgnoreCase(text.toString().trim());
+        if (text == null) return false;
+        String label = text.toString();
+        int start = 0;
+        int end = label.length();
+        while (start < end && !Character.isLetterOrDigit(label.charAt(start))) start++;
+        while (end > start && !Character.isLetterOrDigit(label.charAt(end - 1))) end--;
+        return "follow".equalsIgnoreCase(label.substring(start, end));
+    }
+
+    /**
+     * Copies the layout of the last Instagram screen to the clipboard, for finding out which view is the
+     * button when the rules above miss it. Open Reels, then come back to Kimo settings and call this.
+     */
+    public static void copyLayoutToClipboard(Context context) {
+        try {
+            Activity activity = lastAppActivity.get();
+            if (activity == null || activity.getWindow() == null) {
+                Utils.showToastShort(str("kimo_copy_reels_layout_none"));
+                return;
+            }
+            String text = dumpLayout(activity.getWindow().getDecorView());
+            ClipboardManager clipboard =
+                    (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null) {
+                Utils.showToastShort(str("kimo_copy_reels_layout_none"));
+                return;
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("Kimo layout", text));
+            Utils.showToastShort(str("kimo_copy_reels_layout_done"));
+        } catch (Throwable t) {
+            Logger.printException(() -> "ReelsFollowButton layout copy failed", t);
+            Utils.showToastShort(String.valueOf(t));
+        }
+    }
+
+    private static String dumpLayout(View root) {
+        Resources resources = root.getResources();
+        float density = resources.getDisplayMetrics().density;
+        StringBuilder out = new StringBuilder(32 * 1024);
+        out.append("Kimo layout\n");
+        out.append("hide setting: ").append(Pref.showReelsFollowButton(true) ? "off" : "on").append('\n');
+        out.append("screen: ").append(Math.round(root.getWidth() / density)).append('x')
+                .append(Math.round(root.getHeight() / density)).append("dp\n");
+        out.append("hidden by the patch: ").append(HIDDEN.size()).append('\n');
+        for (View view : HIDDEN.keySet()) {
+            if (view != null) out.append("  ").append(describe(view, resources, density)).append('\n');
+        }
+        out.append('\n');
+        dumpView(root, 0, false, resources, density, root.getWidth(), root.getHeight(), out, new int[]{0});
+        return out.toString();
+    }
+
+    private static void dumpView(
+            View view,
+            int depth,
+            boolean insideClips,
+            Resources resources,
+            float density,
+            int rootWidth,
+            int rootHeight,
+            StringBuilder out,
+            int[] lines
+    ) {
+        if (view.getVisibility() == View.GONE) return;
+        // Views that are off screen or clipped away are left out, which keeps the dump to what is showing.
+        if (depth > 0 && !view.getGlobalVisibleRect(new Rect())) return;
+        if (lines[0] > MAX_DUMP_LINES || out.length() > MAX_DUMP_CHARS) return;
+        if (lines[0] == MAX_DUMP_LINES) {
+            out.append("... cut off\n");
+            lines[0]++;
+            return;
+        }
+
+        int flags = flagsFor(view, resources);
+        boolean clips = insideClips || (flags & FLAG_CLIPS) != 0;
+        for (int i = 0; i < depth; i++) out.append("  ");
+        out.append(describe(view, resources, density));
+        if (clips && isFollowButton(view, flags)) {
+            out.append(isButtonSized(view, rootWidth, rootHeight)
+                    ? "   <<< would hide"
+                    : "   <<< matches but too large");
+        }
+        out.append('\n');
+        lines[0]++;
+
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child != null) {
+                    dumpView(child, depth + 1, clips, resources, density, rootWidth, rootHeight, out, lines);
+                }
+            }
+        }
+    }
+
+    private static String describe(View view, Resources resources, float density) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(view.getClass().getName());
+        int id = view.getId();
+        if (id != View.NO_ID) {
+            try {
+                sb.append(" #").append(resources.getResourceEntryName(id));
+            } catch (Resources.NotFoundException e) {
+                sb.append(" #0x").append(Integer.toHexString(id));
+            }
+        }
+        sb.append(' ').append(Math.round(view.getWidth() / density)).append('x')
+                .append(Math.round(view.getHeight() / density));
+        if (view.getVisibility() == View.INVISIBLE) sb.append(" invisible");
+        if (view.getAlpha() < 1f) sb.append(" alpha=").append(view.getAlpha());
+        if (view.isClickable()) sb.append(" clickable");
+        if (view instanceof TextView) {
+            CharSequence text = ((TextView) view).getText();
+            if (text != null && text.length() > 0) sb.append(" text=\"").append(clip(text)).append('"');
+        }
+        CharSequence description = view.getContentDescription();
+        if (description != null && description.length() > 0) {
+            sb.append(" desc=\"").append(clip(description)).append('"');
+        }
+        return sb.toString();
+    }
+
+    private static String clip(CharSequence text) {
+        String flat = text.toString().replace('\n', ' ');
+        return flat.length() > 48 ? flat.substring(0, 48) + "…" : flat;
     }
 
     /** Watches the layout of one activity window. */

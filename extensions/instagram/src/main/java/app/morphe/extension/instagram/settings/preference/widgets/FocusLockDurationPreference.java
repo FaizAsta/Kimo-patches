@@ -44,12 +44,12 @@ public class FocusLockDurationPreference extends Preference {
     protected View onCreateView(ViewGroup parent) {
         Context context = getContext();
 
-        LinearLayout row = new LinearLayout(context);
+        LinearLayout row = InstagramPreferenceStyle.createRowContainer(context);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(
-                InstagramPreferenceStyle.dp(context, 15),
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
                 InstagramPreferenceStyle.dp(context, 14),
-                InstagramPreferenceStyle.dp(context, 15),
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
                 InstagramPreferenceStyle.dp(context, 14)
         );
         row.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
@@ -67,7 +67,7 @@ public class FocusLockDurationPreference extends Preference {
         ));
 
         titleView = new TextView(context);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         header.addView(titleView, new LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -75,7 +75,7 @@ public class FocusLockDurationPreference extends Preference {
         ));
 
         valueView = new TextView(context);
-        valueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        valueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         header.addView(valueView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -133,7 +133,7 @@ public class FocusLockDurationPreference extends Preference {
                 ? InstagramPreferenceStyle.primaryTextColor()
                 : InstagramPreferenceStyle.disabledTextColor();
         int valueColor = enabled
-                ? InstagramPreferenceStyle.selectionColor()
+                ? InstagramPreferenceStyle.primaryTextColor()
                 : InstagramPreferenceStyle.disabledTextColor();
 
         if (titleView != null) {

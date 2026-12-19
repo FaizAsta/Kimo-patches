@@ -14,7 +14,6 @@ import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -286,7 +285,7 @@ public final class SettingsActivity {
             toolbar.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
             toolbar.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
 
-            int toolbarPadding = InstagramPreferenceStyle.dp(activity, 15);
+            int toolbarPadding = InstagramPreferenceStyle.dp(activity, InstagramPreferenceStyle.TOOLBAR_EDGE_DP);
             toolbar.setPadding(toolbarPadding, InstagramPreferenceStyle.dp(activity, 10), toolbarPadding, InstagramPreferenceStyle.dp(activity, 8));
 
             int iconSize = InstagramPreferenceStyle.dp(activity, 44);
@@ -298,11 +297,7 @@ public final class SettingsActivity {
 
             titleTextView = new TextView(activity);
             titleTextView.setText(displayTitle); // Dynamically bound from intent data
-            int titleTextSize = isRootSettings ? 25 : 20;
-            titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleTextSize);
-            titleTextView.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-            titleTextView.setIncludeFontPadding(false);
-            titleTextView.setMaxLines(1);
+            InstagramPreferenceStyle.styleToolbarTitle(titleTextView, isRootSettings);
             titleTextView.setTextDirection(View.TEXT_DIRECTION_LOCALE);
             titleTextView.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             if (!isRootSettings) {
@@ -331,6 +326,14 @@ public final class SettingsActivity {
             customContainer.setBackgroundColor(Color.TRANSPARENT);
 
             page.addView(toolbar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, InstagramPreferenceStyle.dp(activity, 70)));
+
+            // One rule under the header separates it from the list without a shadow or a fill.
+            View headerRule = new View(activity);
+            headerRule.setBackgroundColor(InstagramPreferenceStyle.hairlineColor());
+            page.addView(headerRule, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    InstagramPreferenceStyle.hairlinePx(activity)
+            ));
             page.addView(customContainer, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             // ---------- Content ----------
@@ -390,7 +393,7 @@ public final class SettingsActivity {
                     iconSize
             );
             overlayBackParams.gravity = android.view.Gravity.START | android.view.Gravity.TOP;
-            overlayBackParams.setMarginStart(InstagramPreferenceStyle.dp(activity, 15));
+            overlayBackParams.setMarginStart(InstagramPreferenceStyle.dp(activity, InstagramPreferenceStyle.TOOLBAR_EDGE_DP));
             overlayBackParams.topMargin = InstagramPreferenceStyle.dp(activity, 13);
             chromeOverlay.addView(backButton, overlayBackParams);
 
@@ -863,7 +866,7 @@ public final class SettingsActivity {
                 }
             }
             if (listView != null) {
-                listView.setPadding(0, InstagramPreferenceStyle.dp(context, 10), 0, InstagramPreferenceStyle.dp(context, 10));
+                listView.setPadding(0, InstagramPreferenceStyle.dp(context, 8), 0, InstagramPreferenceStyle.dp(context, 32));
                 listView.setClipToPadding(false);
                 listView.setDivider(null);
                 listView.setDividerHeight(0);

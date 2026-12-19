@@ -85,7 +85,7 @@ public final class SettingsSearchController {
         searchInput.setTextColor(InstagramPreferenceStyle.primaryTextColor());
         searchInput.setHintTextColor(InstagramPreferenceStyle.secondaryTextColor());
         searchInput.setHint(str("kimo_settings_search_hint"));
-        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         searchInput.setPaddingRelative(0, 0, 0, 0);
         searchInput.setTextDirection(View.TEXT_DIRECTION_LOCALE);
         searchInput.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
@@ -185,9 +185,10 @@ public final class SettingsSearchController {
     public View createSearchEntryView() {
         FrameLayout entry = new FrameLayout(context);
         entry.setPaddingRelative(
-                InstagramPreferenceStyle.dp(context, 16), 0,
-                InstagramPreferenceStyle.dp(context, 16),
-                InstagramPreferenceStyle.dp(context, 10)
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
+                InstagramPreferenceStyle.dp(context, 12),
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
+                InstagramPreferenceStyle.dp(context, 4)
         );
         entry.setContentDescription(str("kimo_settings_search_hint"));
         entry.setFocusable(true);
@@ -199,7 +200,7 @@ public final class SettingsSearchController {
         TextView hint = new TextView(context);
         hint.setText(str("kimo_settings_search_hint"));
         hint.setTextColor(InstagramPreferenceStyle.secondaryTextColor());
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         hint.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         hint.setTextDirection(View.TEXT_DIRECTION_LOCALE);
         hint.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
@@ -209,7 +210,7 @@ public final class SettingsSearchController {
         ));
         entry.addView(bar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                InstagramPreferenceStyle.dp(context, 48)
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.SEARCH_HEIGHT_DP)
         ));
         return entry;
     }
@@ -221,7 +222,7 @@ public final class SettingsSearchController {
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
         GradientDrawable background = new GradientDrawable();
         background.setColor(InstagramPreferenceStyle.searchBackgroundColor());
-        background.setCornerRadius(InstagramPreferenceStyle.dp(context, 12));
+        background.setCornerRadius(InstagramPreferenceStyle.dp(context, 10));
         bar.setBackground(background);
         ImageView icon = new ImageView(context);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -335,12 +336,12 @@ public final class SettingsSearchController {
     private FrameLayout.LayoutParams layoutParams() {
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                InstagramPreferenceStyle.dp(context, 48)
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.SEARCH_HEIGHT_DP)
         );
         params.gravity = Gravity.START | Gravity.TOP;
-        params.setMarginStart(InstagramPreferenceStyle.dp(context, 51));
-        params.setMarginEnd(InstagramPreferenceStyle.dp(context, 15));
-        params.topMargin = InstagramPreferenceStyle.dp(context, 11);
+        params.setMarginStart(InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.TOOLBAR_EDGE_DP + 36));
+        params.setMarginEnd(InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP));
+        params.topMargin = InstagramPreferenceStyle.dp(context, 14);
         return params;
     }
 

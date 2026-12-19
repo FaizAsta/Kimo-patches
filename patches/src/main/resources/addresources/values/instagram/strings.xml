@@ -109,6 +109,10 @@
     <string name="kimo_hide_save_buttons">Hide save buttons</string>
     <string name="kimo_hide_reshare_button">Hide reshare button</string>
     <string name="kimo_hide_reels_follow_button_desc">Removes the follow button from the Reels author row</string>
+    <string name="kimo_copy_reels_layout">Copy Reels layout</string>
+    <string name="kimo_copy_reels_layout_desc">Debug. Open Reels, come back here and tap this, then paste the result to the developer</string>
+    <string name="kimo_copy_reels_layout_done">Layout copied</string>
+    <string name="kimo_copy_reels_layout_none">Open Reels first, then come back</string>
     <string name="kimo_disable_video_autoplay">Disable video autoplay</string>
     <string name="kimo_disable_double_tap_like_post">Disable double tap like on post</string>
     <string name="kimo_disable_double_tap_like_reel">Disable double tap like on reel</string>

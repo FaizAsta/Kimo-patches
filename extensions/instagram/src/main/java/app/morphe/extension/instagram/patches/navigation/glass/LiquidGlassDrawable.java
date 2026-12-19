@@ -6,6 +6,7 @@
 
 package app.morphe.extension.instagram.patches.navigation.glass;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
@@ -19,6 +20,11 @@ import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -27,6 +33,9 @@ import android.view.ViewTreeObserver;
 import androidx.annotation.RequiresApi;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import app.morphe.extension.crimera.KimoUtils;
 
@@ -59,10 +68,18 @@ public final class LiquidGlassDrawable extends Drawable {
     private static final float SATURATION = 1.25f;
 
     // floating pill geometry, in dp
-    private static final float SIDE_MARGIN_DP = 12f;
-    private static final float TAB_PADDING_DP = 12f;
+    private static final float SIDE_MARGIN_DP = 16f;   // the same as the space around the selected tab, so the pill looks even
+    private static final float TAB_PADDING_DP = 8f;
+    private static final float MIN_TAB_PADDING_DP = 3f;
     private static final float EDGE_DP = 4f;
     private static final float MIN_PILL_DP = 40f;
+    private static final float HANDLE_HALF_DP = 2f;    // the home indicator is drawn in the middle of the bottom inset
+    private static final float HANDLE_GAP_DP = 6f;     // clear space between the pill and the home indicator
+
+    // video behind the glass is copied from its surface (a SurfaceView is not painted into the recording)
+    private static final long COPY_GAP_MS = 33;
+    private static final int COPY_MAX_PX = 360;
+    private static final Set<String> REPORTED_MEDIA = new HashSet<>();
 
     private final View host;
     private final float density;
@@ -92,6 +109,25 @@ public final class LiquidGlassDrawable extends Drawable {
     private boolean geometryDirty = true;
     private int geometryW = -1;
     private int geometryH = -1;
+
+    private static final class Tap {
+        Bitmap front;
+        Bitmap back;
+        boolean pending;
+        long requested;
+    }
+
+    private final WeakHashMap<SurfaceView, Tap> taps = new WeakHashMap<>();
+    private final ArrayList<SurfaceView> seen = new ArrayList<>();   // surfaces under the glass in the last recording
+    private final ArrayList<SurfaceView> local = new ArrayList<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect dst = new Rect();
+    private boolean retryPosted;
+    private final Runnable retry = () -> {
+        retryPosted = false;
+        if (!broken && host.isShown()) host.postInvalidateOnAnimation();
+    };
 
     private ViewTreeObserver observer;
     private final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
@@ -129,6 +165,8 @@ public final class LiquidGlassDrawable extends Drawable {
         host.removeOnAttachStateChangeListener(attachListener);
         host.removeOnLayoutChangeListener(layoutListener);
         unlisten();
+        handler.removeCallbacks(retry);
+        retryPosted = false;
         if (node != null && Build.VERSION.SDK_INT >= 29) node.discardDisplayList();
         node = null;
     }
@@ -190,17 +228,25 @@ public final class LiquidGlassDrawable extends Drawable {
         }
         int margin = Math.round(SIDE_MARGIN_DP * density);
         int edge = Math.round(EDGE_DP * density);
+        int inset = bottomInset();
+        // the lowest the pill may reach: clear of the home indicator, which sits in the middle of the inset
+        int maxBottom = h - edge;
+        if (inset > 0) {
+            maxBottom = Math.min(maxBottom, h - inset / 2 - Math.round(HANDLE_HALF_DP * density)
+                    - Math.round(HANDLE_GAP_DP * density));
+        }
         int top;
         int bottom;
         if (tabsBounds()) {
+            // the same space above and below the tabs, as much as fits above the home indicator
             int pad = Math.round(TAB_PADDING_DP * density);
-            top = Math.max(edge, tabs.top - pad);
-            bottom = Math.min(h - edge, tabs.bottom + pad);
+            int minPad = Math.round(MIN_TAB_PADDING_DP * density);
+            bottom = Math.min(h - edge, Math.max(tabs.bottom + minPad, Math.min(maxBottom, tabs.bottom + pad)));
+            top = Math.max(edge, tabs.top - (bottom - tabs.bottom));
         } else {
-            // no tabs found: the top part of the bar, above the space of the home indicator
-            int inset = bottomInset();
+            // no tabs found: the top part of the bar, above the home indicator
             top = edge;
-            bottom = Math.max(top + Math.round(56 * density), h - inset - edge);
+            bottom = Math.max(top + Math.round(56 * density), maxBottom);
             bottom = Math.min(bottom, h - edge);
         }
         if (bottom - top < MIN_PILL_DP * density || w - 2 * margin < MIN_PILL_DP * density) {
@@ -395,6 +441,7 @@ public final class LiquidGlassDrawable extends Drawable {
             recording = false;
         }
         recorded = true;
+        requestCopies();
     }
 
     /**
@@ -437,11 +484,107 @@ public final class LiquidGlassDrawable extends Drawable {
                 int dy = otherLoc[1] - hostLoc[1];
                 // not under the glass at all
                 if (dx >= w || dy >= h || dx + sibling.getWidth() <= 0 || dy + sibling.getHeight() <= 0) continue;
+                local.clear();
+                collectMedia(sibling, 0, local);
                 int save = c.save();
                 c.translate(dx, dy);
                 sibling.draw(c);
                 c.restoreToCount(save);
+                // a SurfaceView leaves a hole in the recording: put its latest copy there
+                for (int m = 0; m < local.size(); m++) drawTap(c, local.get(m), w, h);
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------ video
+
+    private void collectMedia(View v, int depth, ArrayList<SurfaceView> out) {
+        if (depth > 14 || v.getVisibility() != View.VISIBLE || v.getAlpha() <= 0f) return;
+        if (v instanceof SurfaceView) {
+            out.add((SurfaceView) v);
+            report(v, "SurfaceView");
+        } else if (v instanceof TextureView) {
+            report(v, "TextureView");
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectMedia(g.getChildAt(i), depth + 1, out);
+        }
+    }
+
+    /** Leaves a line in Downloads/Kimo/liquid_glass_debug.txt the first time each kind of video view is under the glass. */
+    private void report(View v, String kind) {
+        if (REPORTED_MEDIA.size() >= 12) return;
+        String key = kind + " " + v.getClass().getName();
+        if (!REPORTED_MEDIA.add(key)) return;
+        KimoUtils.logger("LiquidGlass: " + key + " under the glass");
+        KimoUtils.kimoWriteFile("liquid_glass_debug.txt", "under the glass: " + key + "\n", true);
+    }
+
+    private void drawTap(Canvas c, SurfaceView sv, int w, int h) {
+        sv.getLocationInWindow(otherLoc);
+        int dx = otherLoc[0] - hostLoc[0];
+        int dy = otherLoc[1] - hostLoc[1];
+        if (dx >= w || dy >= h || dx + sv.getWidth() <= 0 || dy + sv.getHeight() <= 0) return;
+        if (!seen.contains(sv)) seen.add(sv);
+        Tap t = taps.get(sv);
+        if (t == null || t.front == null) return;
+        int save = c.save();
+        c.translate(dx, dy);
+        dst.set(0, 0, sv.getWidth(), sv.getHeight());
+        c.drawBitmap(t.front, null, dst, bitmapPaint);
+        c.restoreToCount(save);
+    }
+
+    private void scheduleRetry(long delayMs) {
+        if (retryPosted) return;
+        retryPosted = true;
+        handler.postDelayed(retry, Math.max(1, delayMs));
+    }
+
+    /** Asks for a fresh copy of every video surface that was under the glass, at most about 30 times a second. */
+    private void requestCopies() {
+        if (seen.isEmpty()) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        for (int i = 0; i < seen.size(); i++) {
+            SurfaceView sv = seen.get(i);
+            try {
+                Tap t = taps.get(sv);
+                if (t == null) {
+                    t = new Tap();
+                    taps.put(sv, t);
+                }
+                if (t.pending) continue;
+                long since = now - t.requested;
+                if (since < COPY_GAP_MS) {
+                    scheduleRetry(COPY_GAP_MS - since); // a video can change without the window drawing
+                    continue;
+                }
+                if (sv.getWidth() <= 0 || sv.getHeight() <= 0 || !sv.getHolder().getSurface().isValid()) continue;
+                int bw = Math.max(16, Math.min(COPY_MAX_PX, sv.getWidth() / 4));
+                int bh = Math.max(16, Math.round(sv.getHeight() * (bw / (float) sv.getWidth())));
+                if (t.back == null || t.back.getWidth() != bw || t.back.getHeight() != bh) {
+                    t.back = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                }
+                t.pending = true;
+                t.requested = now;
+                final Tap tap = t;
+                PixelCopy.request(sv, t.back, result -> {
+                    tap.pending = false;
+                    if (broken) return;
+                    if (result != PixelCopy.SUCCESS) {
+                        scheduleRetry(250);
+                        return;
+                    }
+                    Bitmap done = tap.back;
+                    tap.back = tap.front;
+                    tap.front = done;
+                    // the video moved on without the window drawing: draw it now
+                    host.postInvalidateOnAnimation();
+                }, handler);
+            } catch (Throwable ignored) {
+                // no surface to copy right now
+            }
+        }
+        seen.clear();
     }
 }
