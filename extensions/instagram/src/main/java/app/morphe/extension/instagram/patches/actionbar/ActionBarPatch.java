@@ -130,6 +130,35 @@ public class ActionBarPatch {
         });
     }
 
+    /**
+     * Keeps an eye icon in step with the ghost mode switch: its icon follows the switch wherever it is changed,
+     * and it is announced as a switch. Used by the icons in the action bars and by the floating one.
+     */
+    static void trackGhostModeIcon(ImageView imageView) {
+        imageView.setAccessibilityDelegate(GHOST_MODE_SWITCH);
+        synchronized (GHOST_MODE_ICONS) {
+            GHOST_MODE_ICONS.add(imageView);
+        }
+        registerGhostModeListener();
+    }
+
+    /** Switches ghost mode on or off: what a tap on any of the eye icons does. */
+    static void toggleGhostMode() {
+        try {
+            boolean ghostModeToggle = !Pref.getTurnOnAllGhostModes();
+            if (!Pref.setTurnOnAllGhostModes(ghostModeToggle)) {
+                throw new IllegalStateException("Failed saving ghost mode preference");
+            }
+            if (!ghostModeListenerRegistered) {
+                updateGhostModeIcons(ghostModeToggle);
+            }
+
+            Utils.showToastShort(str(ghostModeToggle ? "kimo_ghost_modes_on" : "kimo_ghost_modes_default"));
+        } catch (Exception ex) {
+            Logger.printException(() -> "ghost icon click failed: ", ex);
+        }
+    }
+
     private static void ghostModeToggle(ViewGroup viewGroup) {
         if(SettingsStatus.ghostSection()){
             boolean ghostModeToggle = Pref.getTurnOnAllGhostModes();
@@ -140,29 +169,8 @@ public class ActionBarPatch {
                 return;
             }
             imageView.setContentDescription(str("kimo_turn_on_all_ghost_modes"));
-            imageView.setAccessibilityDelegate(GHOST_MODE_SWITCH);
-            synchronized (GHOST_MODE_ICONS) {
-                GHOST_MODE_ICONS.add(imageView);
-            }
-            registerGhostModeListener();
-            imageView.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    try {
-                        boolean ghostModeToggle= !Pref.getTurnOnAllGhostModes();
-                        if (!Pref.setTurnOnAllGhostModes(ghostModeToggle)) {
-                            throw new IllegalStateException("Failed saving ghost mode preference");
-                        }
-                        if (!ghostModeListenerRegistered) {
-                            updateGhostModeIcons(ghostModeToggle);
-                        }
-
-                        Utils.showToastShort(str(ghostModeToggle ? "kimo_ghost_modes_on" : "kimo_ghost_modes_default"));
-                    } catch (Exception ex) {
-                        Logger.printException(() -> "ghost icon click failed: ", ex);
-                    }
-                }
-            });
+            trackGhostModeIcon(imageView);
+            imageView.setOnClickListener(view -> toggleGhostMode());
         }
 
     }
@@ -301,8 +309,9 @@ public class ActionBarPatch {
                 UI.kimoSettingsGear(viewGroup);
             }
 
-            if(pref.contains(Constants.AB_GHOST_MODE_ICON)) {
-                ghostModeToggle(viewGroup);
+            if(pref.contains(Constants.AB_GHOST_MODE_ICON) && SettingsStatus.ghostSection()) {
+                // Floats at the bottom right of the inbox instead of sitting in the header.
+                GhostModeFab.attach(viewGroup);
             }
 
         } catch (Exception e) {
