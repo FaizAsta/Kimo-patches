@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.preference.Preference;
 import android.os.Build;
@@ -61,6 +62,15 @@ public final class InstagramPreferenceStyle {
     // Where the back arrow sits so that its glyph lines up with the gutter.
     public static final int TOOLBAR_EDGE_DP = 18;
     public static final int SEARCH_HEIGHT_DP = 44;
+    // Pill layout: every row is a rounded pill that floats PILL_INSET_DP in from the screen edge.
+    public static final int PILL_INSET_DP = 14;
+    // Category labels line up with the curve of the pill below them.
+    public static final int LABEL_INDENT_DP = PILL_INSET_DP + 16;
+    // Half of the space between two pills.
+    private static final int PILL_GAP_DP = 3;
+    // Space between the pill edge and its text, wide enough to clear the rounded ends.
+    private static final int PILL_INNER_DP = 22;
+    private static final int PILL_MAX_RADIUS_DP = 28;
     private static final int ROW_VERTICAL_DP = 14;
     private static final int ROW_MIN_DP = 56;
     private static final int ROW_MIN_WITH_SUMMARY_DP = 64;
@@ -158,6 +168,30 @@ public final class InstagramPreferenceStyle {
         return ResourceUtils.getColor("igds_elevated_highlight_background", fallback);
     }
 
+    /** The fill of a settings pill. It is the same soft grey as the search bar, so the two match. */
+    public static int pillColor() {
+        return searchBackgroundColor();
+    }
+
+    /** A pill a touch lighter or darker while it is held down. */
+    public static int pillPressedColor() {
+        return MonoSwitch.blend(pillColor(), primaryTextColor(), 0.08f);
+    }
+
+    /** Side padding of a pill row: the gap to the screen edge plus the space inside the pill. */
+    public static int rowPaddingH(Context context) {
+        return dp(context, PILL_INSET_DP + PILL_INNER_DP);
+    }
+
+    /** Top and bottom padding of a pill row: the space inside the pill plus the gap to the next one. */
+    public static int rowPaddingV(Context context) {
+        return dp(context, ROW_VERTICAL_DP + PILL_GAP_DP);
+    }
+
+    private static int rowMinHeight(Context context, boolean hasSummary) {
+        return dp(context, (hasSummary ? ROW_MIN_WITH_SUMMARY_DP : ROW_MIN_DP) + 2 * PILL_GAP_DP);
+    }
+
     public static int searchBackgroundColor() {
         int themedBackground = backgroundColor();
         int luminance = 299 * Color.red(themedBackground)
@@ -199,7 +233,7 @@ public final class InstagramPreferenceStyle {
 
     /** A plain row container that draws the same bottom rule as the standard rows. */
     public static LinearLayout createRowContainer(Context context) {
-        return new RuleRow(context);
+        return new RuleRow(context, true);
     }
 
     private static void alignTextToLocaleStart(TextView textView) {
@@ -234,10 +268,9 @@ public final class InstagramPreferenceStyle {
         PreferenceRow row = new PreferenceRow(context, trailingType);
         row.setOrientation(trailingType == TRAILING_SWITCH ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(context, GUTTER_DP), dp(context, ROW_VERTICAL_DP),
-                dp(context, GUTTER_DP), dp(context, ROW_VERTICAL_DP));
-        row.setMinimumHeight(dp(context, ROW_MIN_DP));
-        row.setBackgroundColor(backgroundColor());
+        row.setPadding(rowPaddingH(context), rowPaddingV(context),
+                rowPaddingH(context), rowPaddingV(context));
+        row.setMinimumHeight(rowMinHeight(context, false));
         row.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -498,7 +531,7 @@ public final class InstagramPreferenceStyle {
         if (view instanceof PreferenceRow) {
             PreferenceRow row = (PreferenceRow) view;
             row.setHasSummary(hasDescription || hasCategory);
-            int verticalPadding = dp(context, ROW_VERTICAL_DP);
+            int verticalPadding = rowPaddingV(context);
             row.setPadding(row.getPaddingLeft(), verticalPadding,
                     row.getPaddingRight(), verticalPadding);
         }
@@ -660,15 +693,23 @@ public final class InstagramPreferenceStyle {
         return true;
     }
 
-    /** A row that closes with a one pixel rule, running from gutter to gutter. */
+    /**
+     * A settings row. A pill row draws a rounded pill inset from the edges of the row, with its own
+     * padding and gap around it. A plain row closes with a one pixel rule, running from gutter to gutter.
+     */
     private static class RuleRow extends LinearLayout {
-        private final Paint rulePaint = new Paint();
+        private final Paint rulePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pillRect = new RectF();
+        final boolean pill;
         private boolean ruleVisible = true;
         private final int ruleColor;
+        private final int pillFill;
 
-        RuleRow(Context context) {
+        RuleRow(Context context, boolean pill) {
             super(context);
+            this.pill = pill;
             ruleColor = hairlineColor();
+            pillFill = pillColor();
             setWillNotDraw(false);
         }
 
@@ -680,14 +721,30 @@ public final class InstagramPreferenceStyle {
             invalidate();
         }
 
+        /** The colour the pill is filled with right now. */
+        int currentPillFill() {
+            return pillFill;
+        }
+
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            if (pill) {
+                int inset = dp(getContext(), PILL_INSET_DP);
+                int gap = dp(getContext(), PILL_GAP_DP);
+                pillRect.set(inset, gap, getWidth() - inset, getHeight() - gap);
+                // A single line is a full pill; a taller row keeps the same deep curve at its ends.
+                float radius = Math.min(pillRect.height() / 2f, dp(getContext(), PILL_MAX_RADIUS_DP));
+                rulePaint.setStyle(Paint.Style.FILL);
+                rulePaint.setColor(currentPillFill());
+                canvas.drawRoundRect(pillRect, radius, radius, rulePaint);
+            }
             super.dispatchDraw(canvas);
-            if (!ruleVisible) {
+            if (pill || !ruleVisible) {
                 return;
             }
             int inset = dp(getContext(), GUTTER_DP);
             int thickness = hairlinePx(getContext());
+            rulePaint.setStyle(Paint.Style.FILL);
             rulePaint.setColor(ruleColor);
             canvas.drawRect(inset, getHeight() - thickness, getWidth() - inset, getHeight(), rulePaint);
         }
@@ -706,7 +763,7 @@ public final class InstagramPreferenceStyle {
         private ImageView iconView;
 
         PreferenceRow(Context context, int trailingType) {
-            super(context);
+            super(context, trailingType != TRAILING_CHECK);
             this.trailingType = trailingType;
             setOrientation(LinearLayout.HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
@@ -730,7 +787,7 @@ public final class InstagramPreferenceStyle {
         }
 
         void setIcon(String iconResName) {
-            int horizontalPadding = dp(getContext(), GUTTER_DP);
+            int horizontalPadding = pill ? rowPaddingH(getContext()) : dp(getContext(), GUTTER_DP);
             setPadding(horizontalPadding, getPaddingTop(), horizontalPadding, getPaddingBottom());
             if (iconResName == null) {
                 if (iconView != null) {
@@ -792,6 +849,12 @@ public final class InstagramPreferenceStyle {
         }
 
         void setHasSummary(boolean hasSummary) {
+            if (pill) {
+                int vertical = rowPaddingV(getContext());
+                setMinimumHeight(rowMinHeight(getContext(), hasSummary));
+                setPadding(getPaddingLeft(), vertical, getPaddingRight(), vertical);
+                return;
+            }
             int vertical = dp(getContext(), ROW_VERTICAL_DP);
             setMinimumHeight(dp(getContext(), hasSummary ? ROW_MIN_WITH_SUMMARY_DP : ROW_MIN_DP));
             setPadding(getPaddingLeft(), vertical, getPaddingRight(), vertical);
@@ -842,8 +905,14 @@ public final class InstagramPreferenceStyle {
         }
 
         @Override
+        int currentPillFill() {
+            return drawPressedHighlight ? pillPressedColor() : super.currentPillFill();
+        }
+
+        @Override
         protected void dispatchDraw(Canvas canvas) {
-            if (drawPressedHighlight || drawDragHighlight) {
+            // A pill shows a press by changing its own fill; the full width band is for plain rows.
+            if (!pill && (drawPressedHighlight || drawDragHighlight)) {
                 pressedPaint.setStyle(Paint.Style.FILL);
                 pressedPaint.setColor(
                         drawDragHighlight ? dragOverlayColor : pressedBackgroundColor()

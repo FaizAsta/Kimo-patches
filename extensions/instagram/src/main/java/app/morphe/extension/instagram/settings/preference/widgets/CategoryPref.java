@@ -64,8 +64,8 @@ public class CategoryPref extends PreferenceCategory {
     }
 
     private void applyCategoryStyle(TextView title) {
-        int topPadding = firstCategory ? 24 : 40;
-        int gutter = InstagramPreferenceStyle.dp(getContext(), InstagramPreferenceStyle.GUTTER_DP);
+        int topPadding = firstCategory ? 20 : 32;
+        int gutter = InstagramPreferenceStyle.dp(getContext(), InstagramPreferenceStyle.LABEL_INDENT_DP);
         title.setPadding(
                 gutter,
                 InstagramPreferenceStyle.dp(getContext(), topPadding),

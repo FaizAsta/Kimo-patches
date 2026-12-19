@@ -258,12 +258,14 @@ public class SettingsStatus {
     }
     public static boolean highRefreshRate = false;
     public static void highRefreshRate() { highRefreshRate = true; }
+    public static boolean maxMediaQuality = false;
+    public static void maxMediaQuality() { maxMediaQuality = true; }
     public static boolean moreOptionsOnPost = false;
     public static void moreOptionsOnPost() { moreOptionsOnPost = true; }
     public static boolean moreOptionsOnProfile = false;
     public static void moreOptionsOnProfile() { moreOptionsOnProfile = true; }
     public static boolean appearanceSection() {
-        return changeAppIcon || changeLikeAnimation || removeEmptyBottomSpace || highRefreshRate || fontSection()
+        return changeAppIcon || changeLikeAnimation || removeEmptyBottomSpace || highRefreshRate || maxMediaQuality || fontSection()
                 || MaterialYouTheme.isAmoledAvailable() || MaterialYouTheme.isMaterialYouAvailable();
     }
     public static boolean profileSection() {
@@ -351,6 +353,7 @@ public class SettingsStatus {
         FLAGS.put(str("kimo_disable_video_autoplay"),SettingsStatus.disableVideoAutoplay);
         FLAGS.put(str("kimo_remove_empty_bottom_space"),SettingsStatus.removeEmptyBottomSpace);
         FLAGS.put(str("kimo_high_refresh_rate"),SettingsStatus.highRefreshRate);
+        FLAGS.put(str("kimo_max_media_quality"),SettingsStatus.maxMediaQuality);
         FLAGS.put(str("kimo_save_media_comment"),SettingsStatus.saveMediaCommentButton);
         FLAGS.put(str("kimo_copy_comment"),SettingsStatus.copyCommentButton);
         FLAGS.put(str("kimo_hide_reshare_button"),SettingsStatus.hideReshareButton);

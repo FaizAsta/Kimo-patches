@@ -47,12 +47,11 @@ public class FocusLockDurationPreference extends Preference {
         LinearLayout row = InstagramPreferenceStyle.createRowContainer(context);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(
-                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
-                InstagramPreferenceStyle.dp(context, 14),
-                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
-                InstagramPreferenceStyle.dp(context, 14)
+                InstagramPreferenceStyle.rowPaddingH(context),
+                InstagramPreferenceStyle.rowPaddingV(context),
+                InstagramPreferenceStyle.rowPaddingH(context),
+                InstagramPreferenceStyle.rowPaddingV(context)
         );
-        row.setBackgroundColor(InstagramPreferenceStyle.backgroundColor());
         row.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT

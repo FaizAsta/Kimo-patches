@@ -185,10 +185,10 @@ public final class SettingsSearchController {
     public View createSearchEntryView() {
         FrameLayout entry = new FrameLayout(context);
         entry.setPaddingRelative(
-                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.PILL_INSET_DP),
                 InstagramPreferenceStyle.dp(context, 12),
-                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.GUTTER_DP),
-                InstagramPreferenceStyle.dp(context, 4)
+                InstagramPreferenceStyle.dp(context, InstagramPreferenceStyle.PILL_INSET_DP),
+                InstagramPreferenceStyle.dp(context, 6)
         );
         entry.setContentDescription(str("kimo_settings_search_hint"));
         entry.setFocusable(true);
@@ -222,7 +222,9 @@ public final class SettingsSearchController {
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_LOCALE);
         GradientDrawable background = new GradientDrawable();
         background.setColor(InstagramPreferenceStyle.searchBackgroundColor());
-        background.setCornerRadius(InstagramPreferenceStyle.dp(context, 10));
+        // Half the bar height, so the ends are fully round.
+        background.setCornerRadius(InstagramPreferenceStyle.dp(
+                context, InstagramPreferenceStyle.SEARCH_HEIGHT_DP / 2f));
         bar.setBackground(background);
         ImageView icon = new ImageView(context);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);

@@ -96,6 +96,7 @@ public class Settings {
     public static final BooleanSetting ENABLE_MORE_OPTIONS_ON_POST = new BooleanSetting("enable_more_option_on_post", true, NOT_REQUIRED);
     public static final BooleanSetting USE_SYSTEM_FONT = new BooleanSetting("use_system_font", false, REQUIRED);
     public static final BooleanSetting HIGH_REFRESH_RATE = new BooleanSetting("high_refresh_rate", true, REQUIRED);
+    public static final BooleanSetting MAX_MEDIA_QUALITY = new BooleanSetting("max_media_quality", true, REQUIRED);
 
     public static final BooleanSetting DISABLE_DOUBLE_TAP_LIKE_POST = new BooleanSetting("disable_double_tap_like_post", false, NOT_REQUIRED);
     public static final BooleanSetting DISABLE_DOUBLE_TAP_LIKE_REEL = new BooleanSetting("disable_double_tap_like_reel", false, NOT_REQUIRED);

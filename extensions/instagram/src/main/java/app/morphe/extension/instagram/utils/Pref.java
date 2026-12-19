@@ -79,6 +79,10 @@ public class Pref {
         return SharedPref.getBooleanPref(Settings.DISABLE_META_AI);
     }
 
+    public static boolean maxMediaQuality() {
+        return SharedPref.getBooleanPref(Settings.MAX_MEDIA_QUALITY);
+    }
+
     public static boolean saveDeletedMessages() {
         return SharedPref.getBooleanPref(Settings.SAVE_DELETED_MESSAGES);
     }

@@ -32,6 +32,9 @@ public class HookFlags {
     private static Map<String, Long> LONG_FLAGS = new HashMap<>();
     private static volatile Map<String, Object> extendedFlags = java.util.Collections.emptyMap();
     private static DeveloperOptions developerOptions = new DeveloperOptions();
+    // Set by mediaQualityFlags() when the max media quality patch is applied and its setting is on. The numbers of that
+    // patch can only be added once the long flags are loaded, which replaces the map they would have been put in.
+    private static boolean mediaQualityActive;
 
     // The liquid glass nav bar needs the screen to run under the bar, or there is only black to look through. So while it is
     // on it asks for Instagram's floating tab bar and for the main screen to reach the bottom edge, unless the user chose.
@@ -121,6 +124,13 @@ public class HookFlags {
         MetaAiFlags.apply(BOOL_FLAGS);
     }
 
+    private static void mediaQualityFlags() {
+        // Runs before the user's own flag choices are applied, so those still win over these defaults.
+        mediaQualityActive = Pref.maxMediaQuality();
+        if (!mediaQualityActive) return;
+        MediaQualityFlags.apply(BOOL_FLAGS);
+    }
+
     private static void profileActionBarFlags() {
         Set<String> pref = Pref.userProfileActionBarButtons();
         if (!pref.equals(Set.of(Constants.AB_CREATE))) {
@@ -194,6 +204,8 @@ public class HookFlags {
             applyFeatureFlags(context.getSharedPreferences(Constants.KIMO_SETTINGS, Context.MODE_PRIVATE),
                     choices, BOOL_FLAGS, hideSuggestedAccounts);
             LONG_FLAGS = loadLongFlags(hideSuggestedAccounts);
+            // Added after the user's own numbers were read, and never replacing them.
+            if (mediaQualityActive) MediaQualityFlags.applyNumbers(LONG_FLAGS);
             extendedFlags = SettingsStatus.recommendedFlags
                     ? FlagsSharedPref.extendedOverrides(context.getSharedPreferences(Constants.REC_FLAGS, Context.MODE_PRIVATE).getAll())
                     : java.util.Collections.emptyMap();

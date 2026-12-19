@@ -327,9 +327,9 @@ public final class SettingsActivity {
 
             page.addView(toolbar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, InstagramPreferenceStyle.dp(activity, 70)));
 
-            // One rule under the header separates it from the list without a shadow or a fill.
+            // The pills separate themselves from the header, so there is no rule under it.
             View headerRule = new View(activity);
-            headerRule.setBackgroundColor(InstagramPreferenceStyle.hairlineColor());
+            headerRule.setBackgroundColor(Color.TRANSPARENT);
             page.addView(headerRule, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     InstagramPreferenceStyle.hairlinePx(activity)

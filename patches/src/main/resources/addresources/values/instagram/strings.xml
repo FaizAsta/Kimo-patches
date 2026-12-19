@@ -173,6 +173,8 @@
     <string name="kimo_remove_empty_bottom_space">Remove empty bottom space</string>
     <string name="kimo_high_refresh_rate">120 fps</string>
     <string name="kimo_high_refresh_rate_desc">Runs the app at your screen\'s highest refresh rate, up to 120 Hz, for smoother scrolling and animations. Uses more battery.</string>
+    <string name="kimo_max_media_quality">Max media quality</string>
+    <string name="kimo_max_media_quality_desc">Plays video and loads photos at the highest resolution and quality Instagram offers, and uploads and sends media at higher quality. Works by lifting Instagram\'s own quality limits, so what you get still depends on what Instagram\'s servers provide. Uses more data and battery.</string>
     <string name="kimo_inbox_lock">Inbox lock</string>
     <string name="kimo_inbox_lock_desc">Hides your inbox behind your fingerprint, face or screen lock every time you open the app</string>
     <string name="kimo_inbox_lock_notifications">Block notifications</string>

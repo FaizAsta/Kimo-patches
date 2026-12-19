@@ -809,6 +809,15 @@ public class ScreenBuilder {
                     )
             );
         }
+        if (SettingsStatus.maxMediaQuality) {
+            addPreference(
+                    helper.switchPreference(
+                            str("kimo_max_media_quality"),
+                            str("kimo_max_media_quality_desc"),
+                            Settings.MAX_MEDIA_QUALITY
+                    )
+            );
+        }
     }
 
     private void buildProfileSection() {
