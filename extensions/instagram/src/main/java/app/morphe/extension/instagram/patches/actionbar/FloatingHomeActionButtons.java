@@ -96,6 +96,14 @@ final class FloatingHomeActionButtons {
     private static final float TITLE_BAND_END = 0.68f;
 
     private static final long FADE_MS = 140L;
+    // After three failures in a row the feature rests this long and then tries again, instead of staying off until the
+    // app is restarted.
+    private static final long RETRY_AFTER_MS = 5000L;
+    private static final int ENTRY_FAILURE_LOG_MAX = 4;
+    // A button counts as moved when its centre is this much (of its height) above or below its place at rest.
+    private static final float MOVED_SHARE = 0.35f;
+    // A button counts as cut off when less than this share of its height is on screen.
+    private static final int CUT_OFF_PERCENT = 70;
     private static final long REFRESH_GAP_MS = 250L;
     private static final long RESCAN_GAP_MS = 400L;
     private static final long LIST_RESCAN_MS = 2000L;
@@ -194,6 +202,9 @@ final class FloatingHomeActionButtons {
         private final List<Entry> entries = new ArrayList<>();
         private final Rect rect = new Rect();
         private final Rect feedRect = new Rect();
+        private final Rect buttonRect = new Rect();
+        private final int[] buttonPosition = new int[2];
+        private final int[] hostPosition = new int[2];
         private final StringBuilder scratch = new StringBuilder();
         private WeakReference<ViewGroup> container = new WeakReference<>(null);
         // The screen the header belongs to.
@@ -204,6 +215,9 @@ final class FloatingHomeActionButtons {
         private WeakReference<ViewGroup> host = new WeakReference<>(null);
         private ViewTreeObserver observer;
         private int failures;
+        private long failedAt;
+        private int entryFailureLogs;
+        private int hostLogs;
         private int state = -1;
         private int emptyScans;
         private long lastScan;
@@ -234,11 +248,15 @@ final class FloatingHomeActionButtons {
 
         @Override
         public boolean onPreDraw() {
-            if (failures >= 3) return true;
+            if (failures >= 3) {
+                if (SystemClock.uptimeMillis() - failedAt < RETRY_AFTER_MS) return true;
+                failures = 0; // it rested: try again
+            }
             try {
                 tick();
             } catch (Throwable t) {
                 failures++;
+                failedAt = SystemClock.uptimeMillis();
                 debug("tick failed (" + failures + "): " + trace(t));
                 Logger.printException(() -> "Floating home buttons failed: ", t);
                 clearEntries();
@@ -272,12 +290,22 @@ final class FloatingHomeActionButtons {
                 alpha = header.getAlpha();
                 shown = header.isShown();
             }
+            // The header's own numbers are only a guess at what Instagram did to it. The buttons themselves say it for
+            // certain: however the header is got rid of (slid up under the status bar, a parent made see-through,
+            // the buttons hidden and the bar left), one of its buttons is no longer where it sits at rest.
+            boolean hidden = header != null && anyButtonAway(false);
+            boolean away = hidden || (header != null && anyButtonAway(true));
             String numbers = "header=" + (header == null ? "none" : describe(header))
-                    + " visible=" + visibleWidth + "x" + visibleHeight + " alpha=" + alpha + " shown=" + shown;
+                    + " visible=" + visibleWidth + "x" + visibleHeight + " alpha=" + alpha + " shown=" + shown
+                    + " buttonHidden=" + hidden + " buttonAway=" + away;
 
+            // Where the buttons are is not asked here: a header that sits on screen, whole, in a place other than the
+            // one that was learned (the screen turned, the header got another layout) is the new rest, and scan() learns
+            // the place again. Only a button that is hidden, faded out or cut off keeps the header from being at rest.
             boolean atRest = header != null && height > 0 && shown && alpha > 0.95f
                     && visibleHeight * 100 >= height * 95
-                    && visibleWidth * 100 >= header.getWidth() * 95;
+                    && visibleWidth * 100 >= header.getWidth() * 95
+                    && !hidden;
             if (atRest) {
                 // The header is where it belongs: this is the moment to learn where its buttons are.
                 if (entries.isEmpty() || now - lastScan > RESCAN_GAP_MS) {
@@ -338,7 +366,7 @@ final class FloatingHomeActionButtons {
 
             // Whatever way Instagram uses to hide the header: out of the screen, invisible, collapsed, faded or removed.
             boolean gone = header == null || !shown || height <= 0
-                    || visibleHeight * 2 < height || alpha < 0.5f;
+                    || visibleHeight * 2 < height || alpha < 0.5f || away;
             if (!gone) {
                 // Sliding up or down (still full width): the glass stays put, so there is no swap to the plain
                 // buttons and back. Sliding sideways (a swipe to another page) lets the real header go with the page.
@@ -387,6 +415,43 @@ final class FloatingHomeActionButtons {
         private void clearEntries() {
             for (Entry entry : entries) entry.discard();
             entries.clear();
+        }
+
+        // -------------------------------------------------------------------------------------------- is a button away?
+
+        /**
+         * Whether a real button, that is on a header that is still in the view tree, is no longer where it sits at rest:
+         * hidden (itself or a parent), faded out by a parent, mostly cut off at the top or the bottom and, when
+         * checkPlace is set, moved up or down from its place. A move sideways does not count: a swipe to another page
+         * takes the header along with the page. A button that is not attached at all is not asked (it is a recycled
+         * header, which the header checks already treat as gone, or a button Instagram took away for good).
+         */
+        private boolean anyButtonAway(boolean checkPlace) {
+            for (Entry entry : entries) {
+                View source = entry.source.get();
+                if (source == null || !source.isAttachedToWindow()) continue;
+                if (buttonAway(source, entry, checkPlace)) return true;
+            }
+            return false;
+        }
+
+        private boolean buttonAway(View source, Entry entry, boolean checkPlace) {
+            if (!source.isShown()) return true;
+            // The button's own alpha is not asked: the copy makes it see-through on purpose.
+            float parents = 1f;
+            for (ViewParent p = source.getParent(); p instanceof View; p = p.getParent()) {
+                parents *= ((View) p).getAlpha();
+            }
+            if (parents < 0.5f) return true;
+            int w = source.getWidth();
+            int h = source.getHeight();
+            if (w <= 0 || h <= 0) return true;
+            if (checkPlace) {
+                source.getLocationOnScreen(buttonPosition);
+                if (Math.abs(buttonPosition[1] + h / 2f - entry.cy) > h * MOVED_SHARE) return true;
+            }
+            if (!source.getGlobalVisibleRect(buttonRect)) return true;
+            return buttonRect.height() * 100 < h * CUT_OFF_PERCENT;
         }
 
         // -------------------------------------------------------------------------------------------- finding the buttons
@@ -631,54 +696,71 @@ final class FloatingHomeActionButtons {
 
         private void update(View from, boolean refresh) {
             for (Entry entry : entries) {
-                View source = entry.source.get();
-                if (source == null) {
-                    entry.discard();
-                    continue;
-                }
-
-                boolean fresh = false;
-                if (entry.mirror == null) {
-                    Mirror created = new Mirror(from.getContext(), entry.source);
-                    if (!addToHost(created, from)) {
-                        debug("no place to put the floating copy of " + describe(source));
-                        continue;
+                // One button that fails (an icon that can not be copied, say) must not take the others down with it.
+                try {
+                    updateEntry(entry, from, refresh);
+                } catch (Throwable t) {
+                    if (entryFailureLogs < ENTRY_FAILURE_LOG_MAX) {
+                        entryFailureLogs++;
+                        debug("floating copy failed: " + trace(t));
                     }
-                    entry.mirror = created;
-                    fresh = true;
                 }
-                Mirror mirror = entry.mirror;
-                if (mirror.getParent() == null) {
-                    // The host let go of it (a screen rebuilt its layout): put it back, or drop it.
-                    if (!addToHost(mirror, from)) {
-                        entry.discard();
-                        continue;
-                    }
-                    fresh = true;
-                }
-                if (fresh || refresh) {
-                    mirror.syncIcon(source);
-                    mirror.syncBadge(source);
-                    mirror.style();
-                }
-                mirror.place(entry.cx, entry.cy);
-                mirror.setWanted(true);
-                // Only once the copy is fully faded in, so there is never a moment with neither on screen.
-                if (mirror.fullyShown()) entry.hideReal();
             }
         }
 
-        private boolean addToHost(Mirror mirror, View from) {
+        private void updateEntry(Entry entry, View from, boolean refresh) {
+            View source = entry.source.get();
+            if (source == null) {
+                entry.discard();
+                return;
+            }
+
+            boolean fresh = false;
+            if (entry.mirror == null) {
+                Mirror created = new Mirror(from.getContext(), entry.source);
+                if (!addToHost(created, from, entry.cx, entry.cy)) {
+                    debug("no place to put the floating copy of " + describe(source));
+                    return;
+                }
+                entry.mirror = created;
+                fresh = true;
+            }
+            Mirror mirror = entry.mirror;
+            // The host can let go of the copy (a screen rebuilt its layout), be hidden along with the header, or move
+            // so that it no longer covers the place of the button (a host that clips its children shows nothing
+            // outside itself): the copy goes to a host that works.
+            ViewParent current = mirror.getParent();
+            boolean placed = current instanceof ViewGroup && hostFits((ViewGroup) current, entry.cx, entry.cy);
+            if (!placed) {
+                if (!addToHost(mirror, from, entry.cx, entry.cy)) {
+                    entry.discard();
+                    return;
+                }
+                fresh = true;
+            }
+            if (fresh || refresh) {
+                mirror.syncIcon(source);
+                mirror.syncBadge(source);
+                mirror.style();
+            }
+            mirror.place(entry.cx, entry.cy);
+            mirror.setWanted(true);
+            // Only once the copy is fully faded in, so there is never a moment with neither on screen.
+            if (mirror.fullyShown()) entry.hideReal();
+        }
+
+        private boolean addToHost(Mirror mirror, View from, int cx, int cy) {
             ViewGroup cached = host.get();
-            if (cached != null && cached.isAttachedToWindow() && cached.isShown() && tryAdd(cached, mirror)) {
+            if (cached != null && hostFits(cached, cx, cy) && tryAdd(cached, mirror)) {
                 return true;
             }
 
             View view = from;
             while (view != null) {
                 ViewParent up = view.getParent();
-                if (canHostOverlay(view) && view.isShown() && tryAdd((ViewGroup) view, mirror)) {
+                if (canHostOverlay(view) && hostFits((ViewGroup) view, cx, cy) && tryAdd((ViewGroup) view, mirror)) {
                     host = new WeakReference<>((ViewGroup) view);
+                    logHost((ViewGroup) view, cx, cy);
                     return true;
                 }
                 view = up instanceof View ? (View) up : null;
@@ -686,9 +768,33 @@ final class FloatingHomeActionButtons {
             View content = from.getRootView().findViewById(android.R.id.content);
             if (content instanceof FrameLayout && tryAdd((ViewGroup) content, mirror)) {
                 host = new WeakReference<>((ViewGroup) content);
+                logHost((ViewGroup) content, cx, cy);
                 return true;
             }
             return false;
+        }
+
+        private void logHost(ViewGroup chosen, int cx, int cy) {
+            if (hostLogs >= 4) return;
+            hostLogs++;
+            chosen.getLocationOnScreen(hostPosition);
+            debug("copy hosted in " + describe(chosen) + " at " + hostPosition[0] + "," + hostPosition[1]
+                    + " clipChildren=" + chosen.getClipChildren() + " for a button centred at " + cx + "," + cy);
+        }
+
+        /**
+         * A view the copy can sit in: on screen, and (when it clips its children, which is the default) covering the
+         * place where the button's circle goes. The nearest frame layout is not always that: one that starts under the
+         * header, for one, would cut the copy off.
+         */
+        private boolean hostFits(ViewGroup candidate, int cx, int cy) {
+            if (!candidate.isAttachedToWindow() || !candidate.isShown()) return false;
+            if (!candidate.getClipChildren()) return true;
+            candidate.getLocationOnScreen(hostPosition);
+            int half = dp(candidate.getContext(), SIZE_DP) / 2;
+            return hostPosition[0] <= cx - half && hostPosition[1] <= cy - half
+                    && hostPosition[0] + candidate.getWidth() >= cx + half
+                    && hostPosition[1] + candidate.getHeight() >= cy + half;
         }
 
         private static boolean tryAdd(ViewGroup host, Mirror mirror) {
@@ -1028,22 +1134,18 @@ final class FloatingHomeActionButtons {
 
         // -------------------------------------------------------------------------------------------- place and fade
 
-        /** Puts the circle's centre on a point of the screen, wherever the host is. */
+        /**
+         * Puts the circle's centre on a point of the screen, wherever the host is. It sits at the host's top left and is
+         * moved with its translation, not its margins: that needs no layout pass, so it is right in the same frame even
+         * when the host itself is moving (a container that slides up with the header).
+         */
         void place(int centreX, int centreY) {
             ViewParent parent = getParent();
             if (!(parent instanceof View)) return;
-            ((View) parent).getLocationOnScreen(hostPosition);
-            ViewGroup.LayoutParams raw = getLayoutParams();
-            if (!(raw instanceof FrameLayout.LayoutParams)) return;
-            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
-
-            int left = centreX - size / 2 - hostPosition[0];
-            int top = centreY - size / 2 - hostPosition[1];
-            if (params.leftMargin != left || params.topMargin != top) {
-                params.leftMargin = left;
-                params.topMargin = top;
-                setLayoutParams(params);
-            }
+            View host = (View) parent;
+            host.getLocationOnScreen(hostPosition);
+            setTranslationX(centreX - size / 2f - hostPosition[0] - host.getPaddingLeft());
+            setTranslationY(centreY - size / 2f - hostPosition[1] - host.getPaddingTop());
         }
 
         boolean fullyShown() {

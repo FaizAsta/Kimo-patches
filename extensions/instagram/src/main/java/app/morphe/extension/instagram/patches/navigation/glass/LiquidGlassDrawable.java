@@ -10,12 +10,9 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Matrix;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RenderEffect;
@@ -36,7 +33,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
-import android.widget.ImageView;
 
 import androidx.annotation.RequiresApi;
 
@@ -69,17 +65,6 @@ import app.morphe.extension.crimera.KimoUtils;
  * A video that moves is copied up to about 30 times a second; a paused one (the same picture 8 times in a row) is only
  * looked at 5 times a second and is not redrawn until it moves. If copies keep failing or come back black the glass stays
  * see-through over that video, the copies slow down to one every 1.5 s, and the reason is in liquid_glass_debug.txt.
- *
- * Cover: on some phones Instagram's player never gives a frame to PixelCopy ("no data" every time), so the video under
- * the glass is a hole whether it plays or is paused, while the same post out of focus (showing its cover picture) is
- * blurred and bent as usual. For a video that has no copy, the cover picture of its post (a big ImageView painted under
- * the video) is painted again behind the hole, so the glass keeps its effect over a focused video. It is the still
- * picture, not the moving one, but it is blurred like the rest.
- *
- * Sheet: a bottom sheet (the share sheet) is a panel that is as wide as the screen and ends at the bottom of it, so only its
- * top corners are rounded. For that the glass box goes on bleedBottomPx below the view: the bottom corners and the bottom
- * rim are off the screen, and the top corners are drawn where the view's own top corners are. A panel with text on it also
- * gets a stronger tint (tintScale), so the text can be read over a bright video.
  *
  * Staying fresh without a render loop: the recording is redone in a pre-draw listener, which only runs when the window is
  * going to draw a frame anyway (a scroll, a video frame, an animation). Nothing is invalidated from here, so a screen that
@@ -117,19 +102,11 @@ public final class LiquidGlassDrawable extends Drawable {
     private static final long IDLE_GAP_MS = 200;       // how often a paused video is looked at to see if it moved
     private static final Set<String> REPORTED_MEDIA = new HashSet<>();
 
-    // the cover of a video that can not be copied: a picture under the video, about as big as it
-    private static final int POSTER_LEVELS = 4;        // ancestors of the video whose earlier children are searched
-    private static final int POSTER_DEPTH = 4;         // how deep inside each of those children
-    private static final int POSTER_NODES = 160;       // views looked at per search, so a big tree costs little
-    private static final float POSTER_SHARE = 0.6f;    // a cover is at least this much of the video, each way
-
     private final View host;
     private final float density;
     private final boolean dark;
     private final float radiusPx;      // <= 0: a pill (half the height)
     private final boolean floatInside; // the glass is a pill inside the view, not the whole view
-    private final float bleedBottomPx; // the glass box goes on this far below the view (a sheet: its bottom corners are off screen)
-    private final float tintScale;     // 1 = the usual tint, more for a big panel that has text on it
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -181,11 +158,6 @@ public final class LiquidGlassDrawable extends Drawable {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Rect dst = new Rect();
-    private final ArrayList<View> posters = new ArrayList<>();
-    // not `before`: that list is being walked while a cover is painted
-    private final ArrayList<View> posterBefore = new ArrayList<>();
-    private final Paint posterPaint = new Paint();   // DST_OVER: the cover goes behind what is already painted
-    private int posterNodes;
     private boolean retryPosted;
     private final Runnable retry = () -> {
         retryPosted = false;
@@ -218,21 +190,12 @@ public final class LiquidGlassDrawable extends Drawable {
             (v, l, t, r, b, ol, ot, or, ob) -> geometryDirty = true;
 
     public LiquidGlassDrawable(View host, boolean dark, float radiusPx, boolean floatInside) {
-        this(host, dark, radiusPx, floatInside, 0f, 1f);
-    }
-
-    /** A sheet that ends at the bottom of the screen: see "Sheet" above. */
-    public LiquidGlassDrawable(View host, boolean dark, float radiusPx, boolean floatInside,
-                               float bleedBottomPx, float tintScale) {
         this.host = host;
         this.density = host.getResources().getDisplayMetrics().density;
         this.dark = dark;
         this.radiusPx = radiusPx;
         this.floatInside = floatInside;
-        this.bleedBottomPx = Math.max(0f, bleedBottomPx);
-        this.tintScale = tintScale > 0f ? tintScale : 1f;
         rimPaint.setStyle(Paint.Style.STROKE);
-        posterPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OVER));
         host.addOnAttachStateChangeListener(attachListener);
         host.addOnLayoutChangeListener(layoutListener);
         if (host.isAttachedToWindow()) listen();
@@ -297,22 +260,6 @@ public final class LiquidGlassDrawable extends Drawable {
     @Override
     public int getOpacity() {
         return PixelFormat.TRANSLUCENT;
-    }
-
-    /**
-     * Only for a sheet: the view's outline is the glass box (rounded at the top, going on below the view), so a view that
-     * clips to its background does not cut the sheet's content with an empty outline. Alpha 0: no shadow is cast from it.
-     */
-    @Override
-    public void getOutline(Outline outline) {
-        Rect b = getBounds();
-        if (bleedBottomPx <= 0f || b.width() <= 0 || b.height() <= 0) {
-            super.getOutline(outline);
-            return;
-        }
-        outline.setRoundRect(b.left, b.top, b.right, b.bottom + Math.round(bleedBottomPx),
-                effectiveRadius(b.width(), b.height()));
-        outline.setAlpha(0f);
     }
 
     // ------------------------------------------------------------------------------------------------ geometry
@@ -404,7 +351,7 @@ public final class LiquidGlassDrawable extends Drawable {
         canvas.translate(b.left + glass.left, b.top + glass.top);
         if (!useShader) {
             // blur only: the shader is what cuts the rounded shape, so without it the box is clipped here
-            rect.set(0, 0, gw, gh + bleedBottomPx);
+            rect.set(0, 0, gw, gh);
             clipPath.rewind();
             clipPath.addRoundRect(rect, r, r, Path.Direction.CW);
             canvas.clipPath(clipPath);
@@ -412,7 +359,7 @@ public final class LiquidGlassDrawable extends Drawable {
         canvas.drawRenderNode(node);
         if (!useShader) {
             canvas.drawRect(0, 0, gw, gh, fillPaint); // the tint (clipped to the rounded box above)
-            drawRim(canvas, gw, gh + Math.round(bleedBottomPx), r);
+            drawRim(canvas, gw, gh, r);
         }
         canvas.restoreToCount(save);
     }
@@ -440,27 +387,20 @@ public final class LiquidGlassDrawable extends Drawable {
                 : "glass path: blur only (Android " + Build.VERSION.SDK_INT + ")");
         if (!useShader) {
             int tint = dark ? TINT_DARK : TINT_LIGHT;
+            float a = dark ? TINT_DARK_ALPHA : TINT_LIGHT_ALPHA;
             fillPaint.setColor(tint);
-            fillPaint.setAlpha(Math.round(tintAlpha() * 255f));
+            fillPaint.setAlpha(Math.round(a * 255f));
         }
         node.setRenderEffect(effect);
         recorded = false;
     }
 
-    /** The tint's strength: the usual one, times tintScale (a sheet with text on it), never more than 85%. */
-    private float tintAlpha() {
-        float a = dark ? TINT_DARK_ALPHA : TINT_LIGHT_ALPHA;
-        return Math.min(0.85f, a * tintScale);
-    }
-
     @RequiresApi(33)
     private RenderEffect createShaderEffect(int w, int h, float r) {
-        // the glass box is taller than the view for a sheet: its bottom edge (and corners) are below the screen
-        float boxH = h + bleedBottomPx;
         float wDp = w / density;
-        float hDp = boxH / density;
+        float hDp = h / density;
         RuntimeShader shader = new RuntimeShader(LiquidGlassShader.AGSL);
-        shader.setFloatUniform("uSize", (float) w, boxH);
+        shader.setFloatUniform("uSize", (float) w, (float) h);
         shader.setFloatUniform("uRadius", r);
         shader.setFloatUniform("uBezel", GlassMath.bezelDp(wDp, hDp) * density);
         shader.setFloatUniform("uAmount", GlassMath.amountDp(wDp, hDp) * density);
@@ -474,8 +414,9 @@ public final class LiquidGlassDrawable extends Drawable {
         shader.setFloatUniform("uHole", GlassMath.HOLE_ALPHA);
         shader.setFloatUniform("uFrost", GlassMath.HOLE_FROST);
         int tint = dark ? TINT_DARK : TINT_LIGHT;
+        float a = dark ? TINT_DARK_ALPHA : TINT_LIGHT_ALPHA;
         shader.setFloatUniform("uTint",
-                ((tint >> 16) & 0xFF) / 255f, ((tint >> 8) & 0xFF) / 255f, (tint & 0xFF) / 255f, tintAlpha());
+                ((tint >> 16) & 0xFF) / 255f, ((tint >> 8) & 0xFF) / 255f, (tint & 0xFF) / 255f, a);
         return RenderEffect.createRuntimeShaderEffect(shader, LiquidGlassShader.CONTENT);
     }
 
@@ -493,7 +434,7 @@ public final class LiquidGlassDrawable extends Drawable {
         int tint = dark ? TINT_DARK : TINT_LIGHT;
         fillPaint.setColor(tint);
         fillPaint.setAlpha(Math.round((dark ? 0.62f : 0.55f) * 255f));
-        rect.set(b.left + glass.left, b.top + glass.top, b.left + glass.right, b.top + glass.bottom + bleedBottomPx);
+        rect.set(b.left + glass.left, b.top + glass.top, b.left + glass.right, b.top + glass.bottom);
         canvas.drawRoundRect(rect, r, r, fillPaint);
         rimPaint.setStrokeWidth(Math.max(1f, density));
         rimPaint.setColor(whiteRim(0x40));
@@ -509,7 +450,7 @@ public final class LiquidGlassDrawable extends Drawable {
     }
 
     private float effectiveRadius(int w, int h) {
-        float half = Math.min(w, h + bleedBottomPx) / 2f;
+        float half = Math.min(w, h) / 2f;
         return radiusPx > 0f ? Math.min(radiusPx, half) : half;
     }
 
@@ -712,7 +653,6 @@ public final class LiquidGlassDrawable extends Drawable {
         }
         sb.append(' ').append(v.getWidth()).append('x').append(v.getHeight()).append(" a=").append(v.getAlpha());
         if (v.getVisibility() != View.VISIBLE) sb.append(" NOT-VISIBLE");
-        if (v instanceof ImageView) sb.append(((ImageView) v).getDrawable() != null ? " img" : " img=none");
         Drawable bg = v.getBackground();
         if (bg != null) sb.append(" bg=").append(describe(bg));
         if (Build.VERSION.SDK_INT >= 23 && v.getForeground() != null) sb.append(" fg=").append(describe(v.getForeground()));
@@ -779,8 +719,6 @@ public final class LiquidGlassDrawable extends Drawable {
                 debug("no copy of the video yet (it is a hole in the backdrop): " + kind(v) + " " + v.getWidth() + "x"
                         + v.getHeight());
             }
-            // No frame to show: its cover picture goes behind the hole, so the glass still has something to blur.
-            if (v instanceof SurfaceView) drawPoster(c, v);
             return;
         }
         if (tapLogs < 4) {
@@ -803,127 +741,6 @@ public final class LiquidGlassDrawable extends Drawable {
         dst.set(0, 0, v.getWidth(), v.getHeight());
         c.drawBitmap(t.front, null, dst, bitmapPaint);
         c.restoreToCount(save);
-    }
-
-    // ------------------------------------------------------------------------------------------------ cover
-
-    /**
-     * Paints the cover picture of a video that has no copy, behind whatever is already in the recording over the video
-     * (the hole is transparent there, so the cover fills it and anything painted over the video stays over it). The cover
-     * is found as a big ImageView that is painted before the video, in the video's parent or a few levels up. It is
-     * painted even when Instagram has made it invisible (an invisible view keeps its size and its picture).
-     */
-    private void drawPoster(Canvas c, View video) {
-        try {
-            if (!video.getGlobalVisibleRect(visible)) return;
-            visible.offset(-hostLoc[0], -hostLoc[1]);
-            posters.clear();
-            posterNodes = 0;
-            View branch = video;
-            ViewParent p = video.getParent();
-            for (int up = 0; up < POSTER_LEVELS && p instanceof ViewGroup; up++) {
-                ViewGroup g = (ViewGroup) p;
-                paintedBefore(g, branch, posterBefore);
-                for (int k = 0; k < posterBefore.size(); k++) findPosters(posterBefore.get(k), video, 0);
-                branch = g;
-                p = g.getParent();
-            }
-            if (posters.isEmpty()) {
-                dumpAroundVideo(video);
-                return;
-            }
-            note("cover painted behind the video hole: " + posters.size() + " view(s), first " + posterName(posters.get(0))
-                    + " (the video is " + kind(video) + " " + video.getWidth() + "x" + video.getHeight() + ")");
-            int save = c.save();
-            try {
-                c.clipRect(visible);
-                c.saveLayer(visible.left, visible.top, visible.right, visible.bottom, posterPaint);
-                for (int k = 0; k < posters.size(); k++) {
-                    View poster = posters.get(k);
-                    poster.getLocationInWindow(otherLoc);
-                    int inner = c.save();
-                    try {
-                        c.translate(otherLoc[0] - hostLoc[0], otherLoc[1] - hostLoc[1]);
-                        poster.draw(c);
-                    } catch (Throwable t) {
-                        // a picture that was recycled, say: this cover is left out, the glass stays as it was
-                    } finally {
-                        c.restoreToCount(inner);
-                    }
-                }
-            } finally {
-                c.restoreToCount(save);
-            }
-        } catch (Throwable t) {
-            KimoUtils.logger(t);
-        }
-    }
-
-    private void findPosters(View v, View video, int depth) {
-        if (posterNodes++ > POSTER_NODES || v == video || v.getVisibility() == View.GONE) return;
-        if (v instanceof SurfaceView || v instanceof TextureView) return;
-        if (v instanceof ImageView) {
-            if (((ImageView) v).getDrawable() != null && coversVideo(v, video)) posters.add(v);
-            return;
-        }
-        if (depth >= POSTER_DEPTH || !(v instanceof ViewGroup)) return;
-        ViewGroup g = (ViewGroup) v;
-        for (int i = 0; i < g.getChildCount(); i++) findPosters(g.getChildAt(i), video, depth + 1);
-    }
-
-    /** A picture about as big as the video (at least POSTER_SHARE of it each way) that overlaps it. */
-    private boolean coversVideo(View v, View video) {
-        if (v.getWidth() < video.getWidth() * POSTER_SHARE || v.getHeight() < video.getHeight() * POSTER_SHARE) return false;
-        v.getLocationInWindow(otherLoc);
-        int vx = otherLoc[0];
-        int vy = otherLoc[1];
-        video.getLocationInWindow(otherLoc);
-        int ox = otherLoc[0];
-        int oy = otherLoc[1];
-        return vx < ox + video.getWidth() && vx + v.getWidth() > ox && vy < oy + video.getHeight() && vy + v.getHeight() > oy;
-    }
-
-    private static String posterName(View v) {
-        String name = v.getClass().getName();
-        int id = v.getId();
-        if (id != View.NO_ID && (id >>> 24) != 0) {
-            try {
-                name += " #" + v.getResources().getResourceEntryName(id);
-            } catch (Throwable ignored) {
-            }
-        }
-        return name + " " + v.getWidth() + "x" + v.getHeight() + (v.getVisibility() == View.VISIBLE ? "" : " NOT-VISIBLE");
-    }
-
-    private static int notes;
-    private static int dumpsAround;
-
-    /** A line for Downloads/Kimo/liquid_glass_debug.txt that is not held back by the general limit of 80 lines. */
-    private static void note(String line) {
-        if (notes >= 6) return;
-        notes++;
-        KimoUtils.logger("LiquidGlass: " + line);
-        KimoUtils.kimoWriteFile(DEBUG_FILE, line + "\n", true);
-    }
-
-    /** Twice per run, when no cover was found: the views around the video, to see what its post is made of. */
-    private void dumpAroundVideo(View video) {
-        if (dumpsAround >= 2) return;
-        dumpsAround++;
-        try {
-            View top = video;
-            ViewParent p = video.getParent();
-            for (int up = 0; up < 3 && p instanceof View; up++) {
-                top = (View) p;
-                p = top.getParent();
-            }
-            StringBuilder sb = new StringBuilder("no cover picture found for " + kind(video) + " " + video.getWidth() + "x"
-                    + video.getHeight() + ". The post around it (the video is the " + video.getClass().getName() + "):\n");
-            dumpView(top, 0, sb, new int[]{0}, "");
-            note(sb.toString().trim());
-        } catch (Throwable t) {
-            KimoUtils.logger(t);
-        }
     }
 
     private static String kind(View v) {
