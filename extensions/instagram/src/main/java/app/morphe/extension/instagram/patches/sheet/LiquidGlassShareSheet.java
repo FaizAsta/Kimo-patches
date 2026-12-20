@@ -8,11 +8,14 @@ package app.morphe.extension.instagram.patches.sheet;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.res.ColorStateList;
 import android.content.res.Resources;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
@@ -27,6 +30,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,21 +55,30 @@ import app.morphe.extension.instagram.utils.Pref;
  * made of, not by name:
  * <ul>
  *   <li>the <b>frame</b> is a panel as wide as the screen that ends at the bottom of it, between a quarter and nine tenths
- *   of its height, that has a <b>search field</b> in its upper part (an EditText, or a text that says "search") and a
- *   <b>row of three or more round-ish views</b> (28 to 72 dp, about square, with no text) in its lower part;</li>
+ *   of its height, that has a <b>search field</b> in its upper part (an EditText, or a text that says "search"), or a
+ *   <b>row of four or more round-ish views</b> (28 to 72 dp, about square, with no text) in its lower part;</li>
  *   <li>the <b>search bar</b> is the highest parent of the search field that is still a thin pill (up to 72 dp tall) and
  *   does not also hold another button;</li>
- *   <li>the <b>round button</b> next to it is a tappable, about square view in the same row, with a circle behind it;</li>
+ *   <li>the <b>round button</b> next to it is an about square view in the same row, with a circle behind it;</li>
  *   <li>the <b>bottom buttons</b> are the views of that bottom row that have a circle of their own. An app icon that is
  *   drawn as a picture (the green WhatsApp circle) has no circle behind it, so it is left as it is.</li>
  * </ul>
  *
- * <p>The sheet's own solid fills (the colour of the frame, the plate behind the bottom row) are taken off while the glass
- * is on, like the plates of the nav bar, and put back when it goes. Every background is put back when the switch is off or
- * when the sheet closes.
+ * <p>Glass is see-through, so any original fill left under it would show through and the sheet would look unchanged (the
+ * same reason the real heart and plus buttons of the home header are made transparent under their glass copies). So while
+ * the glass is on, every original fill that would sit under it is taken off, and put back when the glass goes:
+ * <ul>
+ *   <li>around the sheet: the wrapper views about as tall as the sheet (not the dimmed screen behind it, which stays);</li>
+ *   <li>inside the sheet: every view as wide as the sheet that has a solid fill of the sheet's own colour (or a fill of an
+ *   unknown kind that is not tappable), at any depth, not inside lists. A coloured button (the blue Send) is left alone;</li>
+ *   <li>inside each glass part: the fills of its inner views (the field's own background, a circle drawn on a child).</li>
+ * </ul>
+ * Every background is put back when the switch is off or when the sheet closes.
  *
- * <p>If a panel looks like the share sheet in one way but not in another (a search field but no bottom row, say), its views
- * are written to Downloads/Kimo/liquid_glass_debug.txt, a few times per run, to see what this version of Instagram uses.
+ * <p>What it sees is written to Downloads/Kimo/liquid_glass_debug.txt (a few dozen lines per run, no more): that it is
+ * watching a window, the bottom panels it did not take for the sheet, what it found in the sheet it took, and the views of
+ * a sheet that ended up with fewer than three glass parts. If Instagram puts the sheet in a window of its own (a dialog),
+ * the log says the window lost focus: the sheet is then not in the activity's view tree and this cannot reach it.
  */
 @SuppressWarnings("unused")
 public final class LiquidGlassShareSheet {
@@ -75,7 +88,7 @@ public final class LiquidGlassShareSheet {
     private static final long SCAN_GAP_MS = 300;       // looking for a sheet: at most this often
     private static final long KEEP_GAP_MS = 150;       // keeping a sheet's glass in place: at most this often
     private static final int MAX_DEPTH = 40;
-    private static final int MAX_NODES = 3000;         // views looked at per search for a sheet, so a big tree costs little
+    private static final int MAX_NODES = 4000;         // views looked at per search for a sheet, so a big tree costs little
     private static final int LIST_CHILDREN = 30;       // a group with more children than this is a list
 
     // the frame
@@ -88,6 +101,8 @@ public final class LiquidGlassShareSheet {
     private static final float RADIUS_MIN_DP = 12f;
     private static final float RADIUS_MAX_DP = 40f;
     private static final float TINT_SCALE = 1.8f;      // a sheet has text on it: a stronger tint than the bar
+    private static final float WRAPPER_EXTRA_DP = 80f; // a parent up to this much taller than the sheet is a wrapper of it
+    private static final int WRAPPER_LEVELS = 5;
 
     // the parts
     private static final float SEARCH_MIN_W = 0.15f;   // of the panel (a field that wraps its hint is not wide)
@@ -96,20 +111,33 @@ public final class LiquidGlassShareSheet {
     private static final float PILL_MAX_W = 0.97f;     // of the panel: a view this wide is the row, not the pill
     private static final float ROW_ZONE = 0.65f;       // the bottom row is in the share of the panel below this
     private static final float ROW_TOLERANCE_DP = 10f; // views whose centres are this close are in one row
-    private static final int ROW_MIN_ITEMS = 3;
+    private static final int ROW_MIN_ITEMS = 3;        // a row for the glass parts
+    private static final int ROW_SURE_ITEMS = 4;       // a row that is enough to take a panel for the sheet (no search field)
     private static final float CIRCLE_MIN_DP = 28f;
     private static final float CIRCLE_MAX_DP = 72f;
-    private static final float LAYER_SHARE = 0.7f;     // a layer this big (of its button) is part of the button
+    private static final float LAYER_SHARE = 0.5f;     // a layer this big (of its button) is part of the button
 
-    // plates
+    // fills
     private static final float PLATE_MIN_W = 0.9f;     // of the panel
     private static final float PLATE_MIN_H_DP = 24f;   // a thin line (the divider above the bottom row) is not a plate
+    private static final int FILL_MIN_ALPHA = 0xB0;    // a fill that is more see-through than this does not hide the glass
+    private static final int COLOR_NEAR = 24;          // per channel: the same colour as the sheet's own
+
+    // the log
+    private static final int MAX_NOTES = 30;
+    private static final int MAX_DUMPS = 4;
+    private static final int MAX_PANEL_LINES = 8;
+    private static final int MAX_FOCUS_NOTES = 4;
+    private static final int SETTLE_AFTER = 4;         // maintain passes after which what was found is written down
 
     private static final Map<Activity, State> STATES = new WeakHashMap<>();
     private static final Set<View> DUMPED = Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
+    private static final Set<String> PANELS = new HashSet<>();
     private static boolean registered;
     private static int notes;
     private static int dumps;
+    private static int focusNotes;
+    private static int watchNotes;
 
     private LiquidGlassShareSheet() {
     }
@@ -184,7 +212,9 @@ public final class LiquidGlassShareSheet {
 
     // ------------------------------------------------------------------------------------------------ per window
 
-    private static final class State implements ViewTreeObserver.OnGlobalLayoutListener {
+    private static final class State implements ViewTreeObserver.OnGlobalLayoutListener,
+            ViewTreeObserver.OnWindowFocusChangeListener {
+        private final String name;
         private final View decor;
         private ViewTreeObserver observer;
         private Sheet sheet;
@@ -193,17 +223,28 @@ public final class LiquidGlassShareSheet {
         private final Runnable trailing = this::onTrailing;
 
         State(Activity activity) {
+            this.name = activity.getClass().getName();
             this.decor = activity.getWindow().getDecorView();
             bind();
+            if (watchNotes < 3) {
+                watchNotes++;
+                note("share sheet glass is watching " + name);
+            }
         }
 
         private void bind() {
             observer = decor.getViewTreeObserver();
-            if (observer.isAlive()) observer.addOnGlobalLayoutListener(this);
+            if (observer.isAlive()) {
+                observer.addOnGlobalLayoutListener(this);
+                observer.addOnWindowFocusChangeListener(this);
+            }
         }
 
         private void unbind() {
-            if (observer != null && observer.isAlive()) observer.removeOnGlobalLayoutListener(this);
+            if (observer != null && observer.isAlive()) {
+                observer.removeOnGlobalLayoutListener(this);
+                observer.removeOnWindowFocusChangeListener(this);
+            }
             observer = null;
         }
 
@@ -211,6 +252,19 @@ public final class LiquidGlassShareSheet {
         public void onGlobalLayout() {
             try {
                 request();
+            } catch (Throwable t) {
+                KimoUtils.logger(t);
+            }
+        }
+
+        /** A window that is open over this one takes its focus: a sheet in a dialog of its own is out of reach from here. */
+        @Override
+        public void onWindowFocusChanged(boolean hasFocus) {
+            try {
+                if (hasFocus || focusNotes >= MAX_FOCUS_NOTES || !Pref.liquidGlassNavBar()) return;
+                focusNotes++;
+                note("window focus lost in " + name + ": a dialog, a popup or another window is open over it ("
+                        + (sheet != null ? "the share sheet glass is on" : "no share sheet found in this window") + ")");
             } catch (Throwable t) {
                 KimoUtils.logger(t);
             }
@@ -315,7 +369,7 @@ public final class LiquidGlassShareSheet {
             clearLayers();
         }
 
-        /** A fill on a layer about as big as the part would sit over the glass: take it off (and keep it). */
+        /** A fill on an inner view about as big as the part would sit over the glass: take it off (and keep it). */
         private void clearLayers() {
             for (int i = 0; i < layers.size(); i++) {
                 Drawable bg = layers.get(i).getBackground();
@@ -337,9 +391,8 @@ public final class LiquidGlassShareSheet {
                     layers.add(child);
                     layerBackgrounds.add(bg);
                     child.setBackground(null);
-                } else if (child instanceof ViewGroup && depth < 3) {
-                    collectLayers((ViewGroup) child, depth + 1);
                 }
+                if (child instanceof ViewGroup && depth < 3) collectLayers((ViewGroup) child, depth + 1);
             }
         }
 
@@ -356,19 +409,22 @@ public final class LiquidGlassShareSheet {
         private final Finder finder;
         private final View root;
         private final Drawable original;
+        private final Integer sheetColor;   // the colour of the sheet's own fill, if it is a plain one
         private final LiquidGlassDrawable glass;
         private final boolean dark;
         private final List<Part> parts = new ArrayList<>();
         private final List<View> plates = new ArrayList<>();
         private final List<Drawable> plateBackgrounds = new ArrayList<>();
-        private int emptyTries;
-        private boolean dumped;
+        private int wrappers;
+        private int maintains;
+        private boolean reported;
 
         Sheet(Finder finder) {
             this.finder = finder;
             this.root = finder.panel;
             this.dark = UI.isDarkMode();
             this.original = root.getBackground();
+            this.sheetColor = fillColor(original);
             float r = topRadius(original, finder.density);
             // the glass box goes on below the view, so only the top corners are rounded and the bottom rim is off screen
             this.glass = new LiquidGlassDrawable(root, dark, r, false, 2f * r, TINT_SCALE);
@@ -380,7 +436,7 @@ public final class LiquidGlassShareSheet {
 
         void attach() {
             root.setBackground(glass);
-            if (root instanceof ViewGroup) collectPlates((ViewGroup) root, 0);
+            refreshPlates();
             updateParts();
             note("share sheet glass on " + describe(root) + ", parts: " + parts.size());
         }
@@ -390,16 +446,22 @@ public final class LiquidGlassShareSheet {
             // Instagram can set its own background again (a theme change, a new page of the sheet)
             if (!glass.isBroken() && root.getBackground() != glass) root.setBackground(glass);
             keepPlatesClear();
-            if (root instanceof ViewGroup) collectPlates((ViewGroup) root, 0);
+            refreshPlates();
             updateParts();
-            if (parts.isEmpty()) {
-                emptyTries++;
-                if (emptyTries >= 8 && !dumped) {
-                    dumped = true;
-                    dump("share sheet glass is on the frame but no part was found. The sheet:", root);
-                }
-            } else {
-                emptyTries = 0;
+            maintains++;
+            if (!reported && maintains >= SETTLE_AFTER) {
+                reported = true;
+                report();
+            }
+        }
+
+        /** What was found, once the sheet has had time to fill in; the views of the sheet if a lot is missing. */
+        private void report() {
+            note("share sheet glass settled: frame " + describe(root) + "; " + finder.summary() + "; glass on "
+                    + parts.size() + " parts; " + plates.size() + " original fills taken off (" + wrappers
+                    + " around the sheet)");
+            if (parts.size() < 3) {
+                dump("share sheet: glass is on the frame but on fewer than 3 parts. The views of the sheet:", root);
             }
         }
 
@@ -435,11 +497,43 @@ public final class LiquidGlassShareSheet {
             return partOf(v) != null;
         }
 
-        // ---------------------------------------------------------------------------------------- plates
+        // ---------------------------------------------------------------------------------------- original fills
+
+        private void refreshPlates() {
+            collectWrappers();
+            if (root instanceof ViewGroup) collectPlates((ViewGroup) root, 0);
+        }
+
+        private void takeOff(View v, Drawable bg) {
+            plates.add(v);
+            plateBackgrounds.add(bg);
+            v.setBackground(null);
+        }
 
         /**
-         * A solid fill that covers the sheet (the colour of the frame on an inner view, the plate behind the bottom row)
-         * would sit over the glass. Look for them below the frame, in its groups (not inside lists), and take them off.
+         * The parents of the sheet that are about as tall as it are its wrappers: the rounded fill of the sheet is often on
+         * one of them, not on the view that was found. It would sit under the glass, so it is taken off (any fill, as
+         * the nav bar does). The dimmed screen behind the sheet is far taller, and stays.
+         */
+        private void collectWrappers() {
+            float limit = root.getHeight() + WRAPPER_EXTRA_DP * finder.density;
+            ViewParent p = root.getParent();
+            for (int i = 0; i < WRAPPER_LEVELS && p instanceof View; i++) {
+                View w = (View) p;
+                if (w.getHeight() > limit) break;
+                Drawable bg = w.getBackground();
+                if (bg != null && !isInteractionBg(bg) && !plates.contains(w)) {
+                    takeOff(w, bg);
+                    wrappers++;
+                }
+                p = w.getParent();
+            }
+        }
+
+        /**
+         * A fill that covers the sheet from inside (the colour of the frame on an inner view, the plate behind the bottom
+         * row) would sit over the glass. Look for them below the frame, in its groups (not inside lists), at any depth up
+         * to six, and take them off.
          */
         private void collectPlates(ViewGroup group, int depth) {
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -448,16 +542,27 @@ public final class LiquidGlassShareSheet {
                 Drawable bg = c.getBackground();
                 boolean wide = c.getWidth() >= root.getWidth() * PLATE_MIN_W;
                 boolean tall = c.getHeight() >= PLATE_MIN_H_DP * finder.density;
-                if (wide && tall && isPlainFill(bg) && !plates.contains(c)) {
-                    plates.add(c);
-                    plateBackgrounds.add(bg);
-                    c.setBackground(null);
-                }
+                if (wide && tall && isPlate(c, bg) && !plates.contains(c)) takeOff(c, bg);
                 if (c instanceof ViewGroup && depth < 6 && !isList((ViewGroup) c)) collectPlates((ViewGroup) c, depth + 1);
             }
         }
 
-        /** Instagram can put a solid background back on a plate: take it off again. */
+        /**
+         * Whether a fill on a view as wide as the sheet is the sheet's own. A fill of the sheet's colour is. A fill of
+         * another colour (the blue Send button) is not, and neither is one that is see-through anyway. A fill whose colour
+         * cannot be read is, unless the view is tappable (then it is probably a button).
+         */
+        private boolean isPlate(View c, Drawable bg) {
+            if (bg == null || isInteractionBg(bg)) return false;
+            Integer color = fillColor(bg);
+            if (color != null) {
+                if (Color.alpha(color) < FILL_MIN_ALPHA) return false;
+                if (sheetColor != null) return near(color, sheetColor);
+            }
+            return !c.isClickable();
+        }
+
+        /** Instagram can put a fill back on a view that was cleared: take it off again. */
         private void keepPlatesClear() {
             for (int i = 0; i < plates.size(); i++) {
                 Drawable bg = plates.get(i).getBackground();
@@ -486,40 +591,38 @@ public final class LiquidGlassShareSheet {
         int screenW = decor.getWidth();
         int screenH = decor.getHeight();
         if (screenW <= 0 || screenH <= 0 || !(decor instanceof ViewGroup)) return null;
-        Walk walk = new Walk(screenW, screenH, decor.getResources().getDisplayMetrics().density);
-        return walk.find(decor, 0, false);
+        Walk walk = new Walk(screenW, screenH);
+        return walk.find(decor, 0);
     }
 
     private static final class Walk {
         final int screenW;
         final int screenH;
-        final float density;
         final int[] loc = new int[2];
         int budget = MAX_NODES;
 
-        Walk(int screenW, int screenH, float density) {
+        Walk(int screenW, int screenH) {
             this.screenW = screenW;
             this.screenH = screenH;
-            this.density = density;
         }
 
         /**
-         * The outermost panel in the tree that has the shape of a bottom sheet and is made like the share sheet. A panel
-         * with the shape that is not the share sheet is searched inside (the sheet can be in a taller wrapper).
+         * The outermost panel in the tree that has the shape of a bottom sheet and is made like the share sheet. The
+         * children are looked at from the last one (painted on top, where a sheet is) to the first. A panel with the
+         * shape that is not the share sheet is searched inside (the sheet can be in a taller wrapper), and written to
+         * the log once.
          */
-        Finder find(View v, int depth, boolean dumpedAbove) {
+        Finder find(View v, int depth) {
             if (budget-- <= 0 || depth > MAX_DEPTH || v.getVisibility() != View.VISIBLE) return null;
             if (!(v instanceof ViewGroup)) return null;
             ViewGroup g = (ViewGroup) v;
-            if (isList(g)) return null;
-            boolean dumped = dumpedAbove;
             if (isPanelShaped(g)) {
                 Finder finder = new Finder(g);
                 if (finder.isShareSheet()) return finder;
-                if (!dumped) dumped = finder.dumpIfClose();
+                logPanel(finder);
             }
-            for (int i = 0; i < g.getChildCount(); i++) {
-                Finder found = find(g.getChildAt(i), depth + 1, dumped);
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                Finder found = find(g.getChildAt(i), depth + 1);
                 if (found != null) return found;
             }
             return null;
@@ -532,6 +635,22 @@ public final class LiquidGlassShareSheet {
             if (w < screenW * PANEL_MIN_W || h < screenH * PANEL_MIN_H || h > screenH * PANEL_MAX_H) return false;
             g.getLocationInWindow(loc);
             return loc[1] + h >= screenH * PANEL_BOTTOM && loc[1] >= screenH * PANEL_TOP;
+        }
+
+        /**
+         * A bottom panel that was not taken for the sheet: one line in the log (once per kind and size, a few per run),
+         * and its views if it has an input field or a row of buttons, which a share sheet that is made in another way
+         * would also have.
+         */
+        private void logPanel(Finder f) {
+            if (PANELS.size() >= MAX_PANEL_LINES) return;
+            String key = f.panel.getClass().getName() + " " + f.panel.getWidth() + "x" + f.panel.getHeight();
+            if (!PANELS.add(key)) return;
+            boolean editText = hasEditText(f.panel, 0, new int[]{400});
+            int row = f.row().size();
+            note("bottom panel not taken for the share sheet: " + describe(f.panel) + " children=" + f.panel.getChildCount()
+                    + " search=" + (f.search() != null) + " row=" + row + " editText=" + editText);
+            if (editText || row >= ROW_MIN_ITEMS) dump("a bottom panel with an input field or a row of buttons:", f.panel);
         }
     }
 
@@ -548,18 +667,9 @@ public final class LiquidGlassShareSheet {
             this.density = panel.getResources().getDisplayMetrics().density;
         }
 
+        /** A bottom panel with a search field, or with a row of four buttons or more. */
         boolean isShareSheet() {
-            return search() != null && row().size() >= ROW_MIN_ITEMS;
-        }
-
-        /** The panel has one of the two things of a share sheet but not both: leave its views for the debug file. */
-        boolean dumpIfClose() {
-            boolean search = search() != null;
-            boolean row = row().size() >= ROW_MIN_ITEMS;
-            if (!search && !row) return false;
-            dump("a panel that has " + (search ? "a search field" : "a bottom row of buttons") + " but not "
-                    + (search ? "a bottom row of buttons" : "a search field") + ", so it was not taken for the share sheet:", panel);
-            return true;
+            return search() != null || row().size() >= ROW_SURE_ITEMS;
         }
 
         void findParts(List<View> out) {
@@ -577,6 +687,20 @@ public final class LiquidGlassShareSheet {
                     if (!out.contains(v) && hasCircle(v)) out.add(v);
                 }
             }
+        }
+
+        /** What was found, for the log. */
+        String summary() {
+            TextView search = search();
+            View pill = search != null ? pillOf(search) : null;
+            View button = pill != null ? buttonBeside(pill) : null;
+            List<View> row = row();
+            int circles = 0;
+            for (int i = 0; i < row.size(); i++) if (hasCircle(row.get(i))) circles++;
+            return "search=" + (search != null ? describe(search) : "none")
+                    + "; bar=" + (pill != null ? describe(pill) : "none")
+                    + "; button=" + (button != null ? describe(button) : "none")
+                    + "; bottom row=" + row.size() + " views, " + circles + " with a circle";
         }
 
         // ---------------------------------------------------------------------------------------- the search field
@@ -639,7 +763,7 @@ public final class LiquidGlassShareSheet {
         private boolean holdsOtherButton(ViewGroup parent, View except) {
             for (int i = 0; i < parent.getChildCount(); i++) {
                 View c = parent.getChildAt(i);
-                if (c != except && c.getVisibility() == View.VISIBLE && isSquareButton(c)) return true;
+                if (c != except && c.getVisibility() == View.VISIBLE && isCircleSized(c) && tappable(c)) return true;
             }
             return false;
         }
@@ -653,17 +777,12 @@ public final class LiquidGlassShareSheet {
                 for (int i = 0; i < g.getChildCount(); i++) {
                     View c = g.getChildAt(i);
                     if (c == branch || c.getVisibility() != View.VISIBLE) continue;
-                    if (isSquareButton(c) && hasCircle(c) && sameRow(c, pill)) return c;
+                    if (isCircleSized(c) && hasCircle(c) && sameRow(c, pill)) return c;
                 }
                 branch = g;
                 p = g.getParent();
             }
             return null;
-        }
-
-        /** About square, 28 to 72 dp, and tappable (or holding something tappable). */
-        private boolean isSquareButton(View v) {
-            return isCircleSized(v) && tappable(v);
         }
 
         private boolean sameRow(View a, View b) {
@@ -766,6 +885,15 @@ public final class LiquidGlassShareSheet {
         return false;
     }
 
+    private static boolean hasEditText(View v, int depth, int[] budget) {
+        if (budget[0]-- <= 0 || depth > 14 || v.getVisibility() != View.VISIBLE) return false;
+        if (v instanceof EditText) return true;
+        if (!(v instanceof ViewGroup)) return false;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) if (hasEditText(g.getChildAt(i), depth + 1, budget)) return true;
+        return false;
+    }
+
     private static boolean tappable(View v) {
         if (v.isClickable()) return true;
         if (!(v instanceof ViewGroup)) return false;
@@ -795,14 +923,35 @@ public final class LiquidGlassShareSheet {
         return false;
     }
 
-    /** A plain fill or shape (a ripple or a state list on a group is left alone; on a plain view any background counts). */
+    /** A fill: any background of a plain view, a background that is not a ripple or a state list on a group. */
     private static boolean isFill(View layer, Drawable bg) {
         if (bg == null) return false;
-        return !(layer instanceof ViewGroup) || isPlainFill(bg);
+        return !(layer instanceof ViewGroup) || !isInteractionBg(bg);
     }
 
-    private static boolean isPlainFill(Drawable bg) {
-        return bg instanceof ColorDrawable || bg instanceof GradientDrawable || bg instanceof ShapeDrawable;
+    /** A ripple or a state list is how a tappable view reacts to a touch, not a fill that covers something. */
+    private static boolean isInteractionBg(Drawable bg) {
+        return bg instanceof RippleDrawable || bg instanceof StateListDrawable;
+    }
+
+    /** The colour of a plain fill (a colour or a shape with one colour), or null if it cannot be read. */
+    private static Integer fillColor(Drawable d) {
+        try {
+            if (d instanceof ColorDrawable) return ((ColorDrawable) d).getColor();
+            if (d instanceof GradientDrawable) {
+                ColorStateList c = ((GradientDrawable) d).getColor();
+                if (c != null) return c.getDefaultColor();
+            }
+        } catch (Throwable ignored) {
+            // not readable: the colour stays unknown
+        }
+        return null;
+    }
+
+    private static boolean near(int a, int b) {
+        return Math.abs(Color.red(a) - Color.red(b)) <= COLOR_NEAR
+                && Math.abs(Color.green(a) - Color.green(b)) <= COLOR_NEAR
+                && Math.abs(Color.blue(a) - Color.blue(b)) <= COLOR_NEAR;
     }
 
     /** The radius the original background had, or -1 (a pill, which on a square view is a circle). */
@@ -830,9 +979,9 @@ public final class LiquidGlassShareSheet {
 
     // ------------------------------------------------------------------------------------------------ diagnostics
 
-    /** A line for Downloads/Kimo/liquid_glass_debug.txt, a few per run. */
+    /** A line for Downloads/Kimo/liquid_glass_debug.txt, a few dozen per run. */
     private static void note(String line) {
-        if (notes >= 8) return;
+        if (notes >= MAX_NOTES) return;
         notes++;
         KimoUtils.logger("LiquidGlass: " + line);
         KimoUtils.kimoWriteFile(DEBUG_FILE, line + "\n", true);
@@ -840,7 +989,7 @@ public final class LiquidGlassShareSheet {
 
     /** The views of a panel, a few times per run, to see what this version of Instagram makes its sheet of. */
     private static void dump(String why, View top) {
-        if (dumps >= 3 || !DUMPED.add(top)) return;
+        if (dumps >= MAX_DUMPS || !DUMPED.add(top)) return;
         dumps++;
         try {
             StringBuilder sb = new StringBuilder(why).append('\n');
@@ -890,7 +1039,11 @@ public final class LiquidGlassShareSheet {
         }
         if (v instanceof ImageView) sb.append(((ImageView) v).getDrawable() != null ? " img" : " img=none");
         Drawable bg = v.getBackground();
-        if (bg != null) sb.append(" bg=").append(bg.getClass().getSimpleName());
+        if (bg != null) {
+            sb.append(" bg=").append(bg.getClass().getSimpleName());
+            Integer color = fillColor(bg);
+            if (color != null) sb.append(String.format(Locale.ROOT, "(#%08X)", color));
+        }
         return sb.toString();
     }
 
