@@ -186,7 +186,6 @@ public class ActionBarPatch {
                     viewGroup,
                     NavigationBarPatch::effectiveNotificationsVisibility
             );
-            LiquidGlassActionBarButtons.observe(viewGroup);
             FloatingHomeActionButtons.observe(viewGroup);
 
         } catch (Exception e) {

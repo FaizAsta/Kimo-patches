@@ -40,6 +40,8 @@ public class ScreenBuilder {
     private final Context context;
     private final PreferenceScreen screen;
     private final Helper helper;
+    // The "Experimental" glass group is collapsed on screen, but the settings search has to find what is in it.
+    private boolean forSearch;
 
     public ScreenBuilder(Context context, PreferenceScreen screen, Helper helper) {
         this.context = context;
@@ -90,15 +92,295 @@ public class ScreenBuilder {
             buildInstantsSection();
         } else if (Constants.KIMO_FRAGMENT_FONT.equals(fragmentName)) {
             buildFontSection();
+        } else if (Constants.KIMO_FRAGMENT_LIQUID_GLASS.equals(fragmentName)) {
+            buildGlassNavigationBarSection();
         }
     }
 
     public void buildFragmentForSearch(String fragmentName, List<Flag> flags) {
-        if (RecommendedFlagsScreen.isFlagsScreen(fragmentName)) {
-            RecommendedFlagsScreen.build(context, screen, fragmentName, true, flags);
-        } else {
-            buildFragment(fragmentName);
+        forSearch = true;
+        try {
+            if (RecommendedFlagsScreen.isFlagsScreen(fragmentName)) {
+                RecommendedFlagsScreen.build(context, screen, fragmentName, true, flags);
+            } else {
+                buildFragment(fragmentName);
+            }
+        } finally {
+            forSearch = false;
         }
+    }
+
+    public void buildGlassNavigationBarSection() {
+        if (!SettingsStatus.liquidGlassNavBar) return;
+
+        PreferenceCategory behavior = addCategory(str("kimo_glass_cat_behavior"));
+        addPreference(behavior, helper.switchPreference(
+                str("kimo_glass_solid"),
+                str("kimo_glass_solid_desc"),
+                Settings.GLASS_SOLID
+        ));
+        addPreference(behavior, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_style"),
+                        str("kimo_glass_style_desc"),
+                        Settings.GLASS_SOUTHSTAR21_STYLE
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+        addPreference(behavior, helper.switchPreference(
+                str("kimo_glass_extend_content"),
+                str("kimo_glass_extend_content_desc"),
+                Settings.GLASS_EXTEND_CONTENT
+        ));
+        addPreference(behavior, helper.switchPreference(
+                str("kimo_glass_shrink_on_scroll"),
+                str("kimo_glass_shrink_on_scroll_desc"),
+                Settings.GLASS_SHRINK_ON_SCROLL
+        ));
+        addPreference(behavior, helper.switchPreference(
+                str("kimo_glass_switch_after_glide"),
+                str("kimo_glass_switch_after_glide_desc"),
+                Settings.GLASS_SWITCH_AFTER_GLIDE
+        ));
+        addPreference(behavior, helper.switchPreference(
+                str("kimo_glass_haptics"),
+                str("kimo_glass_haptics_desc"),
+                Settings.GLASS_HAPTICS
+        ));
+        addPreference(behavior, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_blur_videos"),
+                        str("kimo_glass_blur_videos_desc"),
+                        Settings.GLASS_BLUR_VIDEOS
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+        addPreference(behavior, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_bottom_blur"),
+                        str("kimo_glass_bottom_blur_desc"),
+                        Settings.GLASS_BOTTOM_BLUR
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+
+        PreferenceCategory effects = addCategory(str("kimo_glass_cat_effects"));
+        addPreference(effects, helper.switchPreference(
+                str("kimo_glass_effects"),
+                str("kimo_glass_effects_desc"),
+                Settings.GLASS_EFFECTS
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_header_blur"),
+                        str("kimo_glass_header_blur_desc"),
+                        Settings.GLASS_HEADER_BLUR
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_header_buttons"),
+                        str("kimo_glass_header_buttons_desc"),
+                        Settings.GLASS_HEADER_BUTTONS
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                        && SharedPref.getBooleanPref(Settings.GLASS_HEADER_BLUR)
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_white_header_title"),
+                        str("kimo_glass_white_header_title_desc"),
+                        Settings.GLASS_WHITE_HEADER_TITLE
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                        && SharedPref.getBooleanPref(Settings.GLASS_HEADER_BLUR)
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_share_menu"),
+                        str("kimo_glass_share_menu_desc"),
+                        Settings.GLASS_SHARE_MENU
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_share_buttons"),
+                        str("kimo_glass_share_buttons_desc"),
+                        Settings.GLASS_SHARE_BUTTONS
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                        && SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU)
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_comments"),
+                        str("kimo_glass_comments_desc"),
+                        Settings.GLASS_COMMENTS
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+        ));
+        addPreference(effects, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_comments_field"),
+                        str("kimo_glass_comments_field_desc"),
+                        Settings.GLASS_COMMENTS_FIELD
+                ),
+                () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                        && SharedPref.getBooleanPref(Settings.GLASS_COMMENTS)
+        ));
+        Preference[] experimentalPrefs = new Preference[]{
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_other_sheets"),
+                                str("kimo_glass_other_sheets_desc"),
+                                Settings.GLASS_OTHER_SHEETS
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_modal_sheets"),
+                                str("kimo_glass_modal_sheets_desc"),
+                                Settings.GLASS_MODAL_SHEETS
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                                && (SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU)
+                                || SharedPref.getBooleanPref(Settings.GLASS_COMMENTS)
+                                || SharedPref.getBooleanPref(Settings.GLASS_OTHER_SHEETS))
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_explore_search"),
+                                str("kimo_glass_explore_search_desc"),
+                                Settings.GLASS_EXPLORE_SEARCH
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_extra_headers"),
+                                str("kimo_glass_extra_headers_desc"),
+                                Settings.GLASS_EXTRA_HEADERS
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_dm_thread"),
+                                str("kimo_glass_dm_thread_desc"),
+                                Settings.GLASS_DM_THREAD
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_story_bar"),
+                                str("kimo_glass_story_bar_desc"),
+                                Settings.GLASS_STORY_BAR
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_feed_pills"),
+                                str("kimo_glass_feed_pills_desc"),
+                                Settings.GLASS_FEED_PILLS
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                ),
+                helper.availableWhen(
+                        helper.switchPreference(
+                                str("kimo_glass_ambient_light"),
+                                str("kimo_glass_ambient_light_desc"),
+                                Settings.GLASS_AMBIENT_LIGHT
+                        ),
+                        () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+                                && (SharedPref.getBooleanPref(Settings.GLASS_COMMENTS)
+                                || SharedPref.getBooleanPref(Settings.GLASS_SHARE_MENU))
+                )
+        };
+
+        if (forSearch) {
+            for (Preference p : experimentalPrefs) addPreference(effects, p);
+        } else {
+            final boolean[] expanded = {false};
+            Preference expToggle = helper.buttonPreference(
+                    "▸ " + str("kimo_glass_experimental_toggle"),
+                    str("kimo_glass_experimental_expand"),
+                    "kimo_glass_experimental_toggle"
+            );
+            expToggle.setOnPreferenceClickListener(pref -> {
+                expanded[0] = !expanded[0];
+                pref.setTitle((expanded[0] ? "▾ " : "▸ ") + str("kimo_glass_experimental_toggle"));
+                pref.setSummary(str(expanded[0] ? "kimo_glass_experimental_collapse" : "kimo_glass_experimental_expand"));
+                for (Preference child : experimentalPrefs) {
+                    if (expanded[0]) effects.addPreference(child);
+                    else effects.removePreference(child);
+                }
+                helper.updateDependencies(screen);
+                return true;
+            });
+            addPreference(effects, helper.availableWhen(
+                    expToggle,
+                    () -> SharedPref.getBooleanPref(Settings.GLASS_EFFECTS)
+            ));
+        }
+
+        PreferenceCategory look = addCategory(str("kimo_glass_cat_look"));
+        addPreference(look, helper.availableWhen(
+                helper.listPreference(
+                        str("kimo_glass_blur_radius"),
+                        str("kimo_glass_blur_radius_desc"),
+                        Settings.GLASS_BLUR_RADIUS
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+        addPreference(look, helper.availableWhen(
+                helper.listPreference(
+                        str("kimo_glass_refraction"),
+                        str("kimo_glass_refraction_desc"),
+                        Settings.GLASS_REFRACTION
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+        addPreference(look, helper.availableWhen(
+                helper.listPreference(
+                        str("kimo_glass_opacity"),
+                        str("kimo_glass_opacity_desc"),
+                        Settings.GLASS_OPACITY
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+        addPreference(look, helper.listPreference(
+                str("kimo_glass_tint"),
+                str("kimo_glass_tint_desc"),
+                Settings.GLASS_TINT
+        ));
+        addPreference(look, helper.availableWhen(
+                helper.switchPreference(
+                        str("kimo_glass_tilt_light"),
+                        str("kimo_glass_tilt_light_desc"),
+                        Settings.GLASS_TILT_LIGHT
+                ),
+                () -> !SharedPref.getBooleanPref(Settings.GLASS_SOLID)
+        ));
+        addPreference(look, helper.listPreference(
+                str("kimo_glass_height"),
+                str("kimo_glass_height_desc"),
+                Settings.GLASS_PILL_HEIGHT
+        ));
+        addPreference(look, helper.listPreference(
+                str("kimo_glass_side_margin"),
+                str("kimo_glass_side_margin_desc"),
+                Settings.GLASS_SIDE_MARGIN
+        ));
+        addPreference(look, helper.listPreference(
+                str("kimo_glass_roundness"),
+                str("kimo_glass_roundness_desc"),
+                Settings.GLASS_ROUNDNESS
+        ));
     }
 
     private void addPreference(Preference pref) {
@@ -1135,6 +1417,16 @@ public class ScreenBuilder {
                             str("kimo_liquid_glass_nav_bar"),
                             str("kimo_liquid_glass_nav_bar_desc"),
                             Settings.LIQUID_GLASS_NAV_BAR
+                    )
+            );
+            addPreference(
+                    helper.availableWhen(
+                            helper.buttonPreference(
+                                    str("kimo_glass_navigation_bar_customize"),
+                                    str("kimo_glass_navigation_bar_customize_desc"),
+                                    Constants.KIMO_FRAGMENT_LIQUID_GLASS
+                            ),
+                            () -> SharedPref.getBooleanPref(Settings.LIQUID_GLASS_NAV_BAR)
                     )
             );
         }

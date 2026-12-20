@@ -39,7 +39,7 @@ import java.util.List;
 
 import app.morphe.extension.crimera.KimoUtils;
 import app.morphe.extension.instagram.constants.UI;
-import app.morphe.extension.instagram.patches.navigation.glass.LiquidGlassDrawable;
+import app.morphe.extension.instagram.patches.navigation.glass.RoundGlassDrawable;
 import app.morphe.extension.instagram.utils.Pref;
 import app.morphe.extension.shared.Logger;
 
@@ -58,10 +58,10 @@ import app.morphe.extension.shared.Logger;
  * screen, so nothing floats over another tab. That is asked of the feed's own list (found while the header is at
  * rest), not of the header or the views above it: Instagram may hide one of those to hide the header.
  *
- * <p>With the liquid glass switch on, the copies are also kept on screen while the header is at rest (and while it
- * slides), and the real buttons underneath are made fully transparent (not hidden, so a tap on them still works). The
- * glass is see-through, so real buttons left visible under it would show through and the header would look unchanged.
- * Whenever the copies go away, the real buttons are given back their own alpha.
+ * <p>While a copy covers a real button, the real button is made fully transparent (not hidden, so a tap on it still
+ * works), so it does not show through the copy. Whenever the copies go away, the real buttons are given back their own
+ * alpha. With the liquid glass switch on the real buttons are glass themselves (the header glass of the liquid glass
+ * engine), so the copies only take over when the header is gone, and they are glass too.
  *
  * <p>A copy is only a stand-in: it shows the same icon (and a red dot when the real button has a badge), and a tap on
  * it taps the real button, so whatever Instagram does for that button happens as usual. The copies are liquid glass
@@ -121,9 +121,8 @@ final class FloatingHomeActionButtons {
     private static final int S_NO_FEED = 4;
     private static final int S_NO_BUTTONS = 5;
     private static final int S_OFF_SCREEN = 6;
-    private static final int S_REST_GLASS = 7;
     private static final String[] STATE_NAMES = {
-            "OFF", "REST", "FLOATING", "PARTIAL", "NO-FEED", "NO-BUTTONS", "OFF-SCREEN", "REST+GLASS"
+            "OFF", "REST", "FLOATING", "PARTIAL", "NO-FEED", "NO-BUTTONS", "OFF-SCREEN"
     };
 
     // An oval outline with a low alpha: the shadow is clipped out under the glass and only shows around it.
@@ -323,15 +322,9 @@ final class FloatingHomeActionButtons {
                         debug("feed list: " + describe(found));
                     }
                 }
-                // With liquid glass on, the glass circles stay on the header at rest too, over the real buttons.
-                View home = scope.get();
-                scratch.setLength(0);
-                if (Pref.liquidGlassNavBar() && home != null && !entries.isEmpty()
-                        && homeOnScreen(home, scratch)) {
-                    show(home, now);
-                    setState(S_REST_GLASS, numbers);
-                    return;
-                }
+                // At rest the header's own buttons are what is on screen. With liquid glass on, those are glass already:
+                // the header glass of the liquid glass engine puts a circle behind each of them. So there are no copies
+                // here, they only take over when the header is gone.
                 hide();
                 setState(S_REST, numbers);
                 return;
@@ -368,14 +361,7 @@ final class FloatingHomeActionButtons {
             boolean gone = header == null || !shown || height <= 0
                     || visibleHeight * 2 < height || alpha < 0.5f || away;
             if (!gone) {
-                // Sliding up or down (still full width): the glass stays put, so there is no swap to the plain
-                // buttons and back. Sliding sideways (a swipe to another page) lets the real header go with the page.
-                if (Pref.liquidGlassNavBar() && header.getWidth() > 0
-                        && visibleWidth * 100 >= header.getWidth() * 95) {
-                    show(feed, now);
-                    setState(S_PARTIAL, numbers);
-                    return;
-                }
+                // Still part of the way on screen: the real header (and its glass buttons) is what is seen.
                 hide();
                 setState(S_PARTIAL, numbers);
                 return;
@@ -396,8 +382,7 @@ final class FloatingHomeActionButtons {
             if (state == next) return;
             long now = SystemClock.uptimeMillis();
             // A scroll can flip between states quickly; the log is for the first minutes, so it is thinned out.
-            if (now - lastStateLog > 300L || next == S_FLOATING || next == S_REST
-                    || next == S_REST_GLASS) {
+            if (now - lastStateLog > 300L || next == S_FLOATING || next == S_REST) {
                 lastStateLog = now;
                 debug("state " + (state < 0 ? "-" : STATE_NAMES[state]) + " -> " + STATE_NAMES[next]
                         + " entries=" + entries.size() + " " + numbers);
@@ -898,7 +883,7 @@ final class FloatingHomeActionButtons {
         private Drawable copiedFrom;
         private ColorFilter copiedFilter;
         private ColorStateList copiedTint;
-        private LiquidGlassDrawable glass;
+        private RoundGlassDrawable glass;
         private boolean glassDark;
         private int flatFill;
         private int flatStroke;
@@ -1089,7 +1074,7 @@ final class FloatingHomeActionButtons {
             if (glass == null || glassDark != dark) {
                 releaseGlass();
                 // A radius below zero makes it a pill, which on a square view is a circle.
-                glass = new LiquidGlassDrawable(this, dark, -1f, false);
+                glass = new RoundGlassDrawable(this, dark, -1f, false);
                 glassDark = dark;
             }
             flatApplied = false;

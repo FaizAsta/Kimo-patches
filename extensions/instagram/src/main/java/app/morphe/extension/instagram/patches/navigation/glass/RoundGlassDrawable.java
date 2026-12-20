@@ -48,6 +48,9 @@ import app.morphe.extension.crimera.KimoUtils;
 /**
  * A background that is liquid glass: it shows what is behind its view, blurred and bent at the rim.
  *
+ * This is the glass of Kimo's round floating buttons (the ghost mode, settings and home header buttons). The bottom bar,
+ * the headers, the sheets and the rest of the app use the engine in the liquidglass package instead.
+ *
  * How it gets "what is behind": a RenderNode the size of the glass records everything that is painted under it
  * (the window background, and at every level of the tree the siblings that come before the branch the view is in). The view
  * itself and everything above it is left out, so the icons of the bar are never part of their own backdrop. A RenderEffect
@@ -55,16 +58,16 @@ import app.morphe.extension.crimera.KimoUtils;
  *
  * Floating: when the view is as wide as the screen (Instagram's classic bar, with the home indicator under it), the glass
  * is not the whole view. It is a pill around the tabs, with a margin at the sides and the bar's own space for the home
- * indicator left clear, so the bar floats. When Instagram's own floating bar is on, the view is already the pill and the
- * glass fills it.
+ * indicator left clear, so the bar floats. When the view is already the pill, the glass fills it.
  *
- * Video: a SurfaceView is never painted into the recording (it is a hole), and a TextureView is not always painted into it
- * either. So every video view under the glass is copied on its own at a small size (PixelCopy for a SurfaceView,
- * TextureView.getBitmap for a TextureView) and the copy is painted into the recording over the view's visible part.
- * Without that the glass is see-through over a video: the video stays sharp behind it and nothing is blurred or bent.
- * A video that moves is copied up to about 30 times a second; a paused one (the same picture 8 times in a row) is only
- * looked at 5 times a second and is not redrawn until it moves. If copies keep failing or come back black the glass stays
- * see-through over that video, the copies slow down to one every 1.5 s, and the reason is in liquid_glass_debug.txt.
+ * Video: a SurfaceView is never painted into the recording (it is a hole), so a video has to be copied on its own:
+ * TextureView.getBitmap for a TextureView, PixelCopy for a SurfaceView, both at a small size, and the copy is painted
+ * into the recording over the view's visible part. A TextureView copy is reliable. A PixelCopy of Instagram's own player
+ * often comes back empty, which is why the Liquid glass patch makes Instagram play its videos in a TextureView (see
+ * GlassNavigationBar.useSurfaceView): with that on, the glass over a video is a real blurred picture of it. A video that
+ * moves is copied up to about 30 times a second; a paused one (the same picture 8 times in a row) is only looked at 5
+ * times a second and is not redrawn until it moves. If copies keep failing or come back black the glass stays see-through
+ * over that video, the copies slow down to one every 1.5 s, and the reason is in liquid_glass_debug.txt.
  *
  * Staying fresh without a render loop: the recording is redone in a pre-draw listener, which only runs when the window is
  * going to draw a frame anyway (a scroll, a video frame, an animation). Nothing is invalidated from here, so a screen that
@@ -74,7 +77,7 @@ import app.morphe.extension.crimera.KimoUtils;
  * canvas (a plain translucent rounded box). If anything throws while drawing, the glass switches itself off for good and
  * the plain box is drawn.
  */
-public final class LiquidGlassDrawable extends Drawable {
+public final class RoundGlassDrawable extends Drawable {
     private static final int TINT_DARK = 0xFF0E121A;   // rgb(14 18 26), Aula's dark glass tint
     private static final float TINT_DARK_ALPHA = 0.22f;
     private static final int TINT_LIGHT = 0xFFFFFFFF;
@@ -141,7 +144,7 @@ public final class LiquidGlassDrawable extends Drawable {
         int lastHash;   // of the sampled points of the last good copy
         int same;       // good copies in a row that were the same picture
         // the glasses that have this video under them, and when each last asked: a new copy redraws all of them
-        final WeakHashMap<LiquidGlassDrawable, Long> users = new WeakHashMap<>();
+        final WeakHashMap<RoundGlassDrawable, Long> users = new WeakHashMap<>();
     }
 
     /**
@@ -189,7 +192,7 @@ public final class LiquidGlassDrawable extends Drawable {
     private final View.OnLayoutChangeListener layoutListener =
             (v, l, t, r, b, ol, ot, or, ob) -> geometryDirty = true;
 
-    public LiquidGlassDrawable(View host, boolean dark, float radiusPx, boolean floatInside) {
+    public RoundGlassDrawable(View host, boolean dark, float radiusPx, boolean floatInside) {
         this.host = host;
         this.density = host.getResources().getDisplayMetrics().density;
         this.dark = dark;
@@ -785,10 +788,10 @@ public final class LiquidGlassDrawable extends Drawable {
     /** Draws every glass that has the video under it (not only the one that asked for the copy), and forgets stale ones. */
     private static void invalidateUsers(Tap t) {
         long now = android.os.SystemClock.uptimeMillis();
-        Iterator<Map.Entry<LiquidGlassDrawable, Long>> it = t.users.entrySet().iterator();
+        Iterator<Map.Entry<RoundGlassDrawable, Long>> it = t.users.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<LiquidGlassDrawable, Long> e = it.next();
-            LiquidGlassDrawable d = e.getKey();
+            Map.Entry<RoundGlassDrawable, Long> e = it.next();
+            RoundGlassDrawable d = e.getKey();
             if (d == null || now - e.getValue() > USER_TTL_MS) {
                 it.remove();
             } else if (!d.broken && d.host.isShown()) {

@@ -65,6 +65,7 @@ public class Constants {
     public static final String KIMO_FRAGMENT_REC_FLAGS = "kimo_frag_rec_flags";
     public static final String KIMO_FRAGMENT_INSTANTS = "kimo_frag_instants";
     public static final String KIMO_FRAGMENT_FONT = "kimo_frag_font";
+    public static final String KIMO_FRAGMENT_LIQUID_GLASS = "kimo_frag_liquid_glass";
 
     public static void load() {
         StorageUtils.setStorageAccessLauncher(ctx -> ActivityHook.launchFragment(ctx, "kimo_download_set_path"));

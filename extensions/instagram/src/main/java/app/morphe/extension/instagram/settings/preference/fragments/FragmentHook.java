@@ -67,6 +67,8 @@ public class FragmentHook {
             actionBarTitleKey = "kimo_instants_title";
         }else if(key.equals(Constants.KIMO_FRAGMENT_FONT)){
             actionBarTitleKey = "kimo_category_font";
+        }else if(key.equals(Constants.KIMO_FRAGMENT_LIQUID_GLASS)){
+            actionBarTitleKey = "kimo_glass_navigation_bar_customize";
         }
 
         return actionBarTitleKey;

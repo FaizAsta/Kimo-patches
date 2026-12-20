@@ -37,7 +37,7 @@ import java.util.WeakHashMap;
 
 import app.morphe.extension.crimera.KimoUtils;
 import app.morphe.extension.instagram.constants.UI;
-import app.morphe.extension.instagram.patches.navigation.glass.LiquidGlassDrawable;
+import app.morphe.extension.instagram.patches.navigation.glass.RoundGlassDrawable;
 import app.morphe.extension.instagram.utils.Pref;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
@@ -260,7 +260,7 @@ final class GhostModeFab {
         if (fab.glass == null || fab.glassDark != dark) {
             fab.releaseGlass();
             // A radius below zero makes it a pill, which on a square view is a circle.
-            fab.glass = new LiquidGlassDrawable(fab, dark, -1f, false);
+            fab.glass = new RoundGlassDrawable(fab, dark, -1f, false);
             fab.glassDark = dark;
         }
         if (fab.getBackground() != fab.glass) fab.setBackground(fab.glass);
@@ -488,7 +488,7 @@ final class GhostModeFab {
         private WeakReference<View> scope = new WeakReference<>(null);
         private WeakReference<View> tabBar = new WeakReference<>(null);
         // The liquid glass background, kept so it is made once and let go of when the switch goes off.
-        private LiquidGlassDrawable glass;
+        private RoundGlassDrawable glass;
         private boolean glassDark;
         // What the last decision was, so the log gets a line when it changes, not on every frame.
         private Boolean lastShow;

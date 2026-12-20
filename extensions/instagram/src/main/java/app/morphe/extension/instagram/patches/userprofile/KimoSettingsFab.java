@@ -29,7 +29,7 @@ import android.widget.ScrollView;
 import java.lang.ref.WeakReference;
 
 import app.morphe.extension.instagram.constants.UI;
-import app.morphe.extension.instagram.patches.navigation.glass.LiquidGlassDrawable;
+import app.morphe.extension.instagram.patches.navigation.glass.RoundGlassDrawable;
 import app.morphe.extension.instagram.settings.preference.fragments.FragmentHook;
 import app.morphe.extension.instagram.utils.Pref;
 import app.morphe.extension.shared.Logger;
@@ -44,8 +44,8 @@ import app.morphe.extension.shared.ResourceUtils;
  * disappear with it. Showing and hiding follows the profile screen instead, so the button stays
  * while the profile scrolls and goes away when the person switches tab.
  *
- * <p>With the liquid glass switch on, the button is a round piece of liquid glass (the same
- * {@link LiquidGlassDrawable} the bottom bar uses): it blurs and bends the profile behind it and has
+ * <p>With the liquid glass switch on, the button is a round piece of liquid glass ({@link RoundGlassDrawable},
+ * the round-button counterpart of the bottom bar's glass): it blurs and bends the profile behind it and has
  * a lit rim. With the switch off it is the plain themed circle it always was.
  */
 public final class KimoSettingsFab {
@@ -242,7 +242,7 @@ public final class KimoSettingsFab {
         if (fab.glass == null || fab.glassDark != dark) {
             fab.releaseGlass();
             // A radius below zero makes it a pill, which on a square view is a circle.
-            fab.glass = new LiquidGlassDrawable(fab, dark, -1f, false);
+            fab.glass = new RoundGlassDrawable(fab, dark, -1f, false);
             fab.glassDark = dark;
         }
         if (fab.getBackground() != fab.glass) fab.setBackground(fab.glass);
@@ -362,7 +362,7 @@ public final class KimoSettingsFab {
         private WeakReference<View> tabBar = new WeakReference<>(null);
         private ObjectAnimator pulse;
         // The liquid glass background, kept so it is made once and let go of when the switch goes off.
-        private LiquidGlassDrawable glass;
+        private RoundGlassDrawable glass;
         private boolean glassDark;
 
         Fab(Context context) {

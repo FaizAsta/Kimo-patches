@@ -66,6 +66,27 @@ public class ListPref extends ListPreference {
             } else if (key == Settings.CHANGE_LIKE_ANIMATION.key) {
                 entries = ResourceUtils.getStringArray("kimo_array_change_like_animation");
                 entriesValues = ResourceUtils.getStringArray("kimo_array_change_like_animation_val");
+            } else if (Settings.GLASS_BLUR_RADIUS.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_blur_radius");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_blur_radius_val");
+            } else if (Settings.GLASS_REFRACTION.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_refraction");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_refraction_val");
+            } else if (Settings.GLASS_OPACITY.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_opacity");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_opacity_val");
+            } else if (Settings.GLASS_TINT.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_tint");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_tint_val");
+            } else if (Settings.GLASS_PILL_HEIGHT.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_height");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_height_val");
+            } else if (Settings.GLASS_SIDE_MARGIN.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_side_margin");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_side_margin_val");
+            } else if (Settings.GLASS_ROUNDNESS.key.equals(key)) {
+                entries = ResourceUtils.getStringArray("kimo_array_glass_roundness");
+                entriesValues = ResourceUtils.getStringArray("kimo_array_glass_roundness_val");
             }
         } else {
             entries = ResourceUtils.getStringArray("kimo_array_recmd_flag_states");
