@@ -63,6 +63,7 @@ final class LiquidGlassDrawable extends Drawable {
             "uniform float edgeClear;\n" +   // how much less tint right at the edge, 0..1
             "uniform float edgeWidth;\n" +   // px over which the tint comes back
             "uniform float sideGlare;\n" +   // white glare on the rounded ends
+            "uniform float rimLight;\n" +    // scale of every white highlight on the rim, 0 = none
             "uniform float2 light;\n" +      // unit direction towards the light, in screen axes
             "uniform float4 glint;\n" +     // tilt glint: anchor x, y from the center (px), sigma (px), peak (0 = off)
             "uniform float2 glintOpp;\n" +  // the weaker glint opposite it
@@ -131,14 +132,14 @@ final class LiquidGlassDrawable extends Drawable {
             // tilts) with a softer bounce opposite.
             "  float rim = smoothstep(0.55, 1.0, t);\n" +
             "  float spec = pow(max(dot(n, light), 0.0), 2.0) + 0.45 * pow(max(dot(n, -light), 0.0), 2.0);\n" +
-            "  col.rgb += half3(rim * spec * mix(0.22, 0.18, dark)) * w;\n" +
-            "  col.rgb += half3(rim * pow(abs(n.x), 3.0) * sideGlare) * w;\n" +
+            "  col.rgb += half3(rimLight * rim * spec * mix(0.22, 0.18, dark)) * w;\n" +
+            "  col.rgb += half3(rimLight * rim * pow(abs(n.x), 3.0) * sideGlare) * w;\n" +
             // The tilt glint: a soft spot sliding along the rim, and a weaker one opposite it.
             "  float2 ga = p - glint.xy;\n" +
             "  float2 gb = p - glintOpp;\n" +
             "  float gk = -0.5 / max(glint.z * glint.z, 1.0);\n" +
             "  float g = exp(dot(ga, ga) * gk) + 0.35 * exp(dot(gb, gb) * gk);\n" +
-            "  col.rgb += half3(rim * g * glint.w) * w;\n" +
+            "  col.rgb += half3(rimLight * rim * g * glint.w) * w;\n" +
 
             // Faint inner glow along the top for depth.
             "  float top = 1.0 - smoothstep(0.0, size.y * 0.55, coord.y - origin.y);\n" +
@@ -649,6 +650,7 @@ final class LiquidGlassDrawable extends Drawable {
         shader.setFloatUniform("edgeClear", dark ? style.edgeClarity : 0f);
         shader.setFloatUniform("edgeWidth", 3.5f * density);
         shader.setFloatUniform("sideGlare", dark ? 0f : style.glare);
+        shader.setFloatUniform("rimLight", Math.max(0f, Math.min(1f, style.rim)));
         int material = materialColor(255);
         tintR = Color.red(material) / 255f;
         tintG = Color.green(material) / 255f;
@@ -702,6 +704,7 @@ final class LiquidGlassDrawable extends Drawable {
      * from the bottom edge.
      */
     private void drawRim(Canvas canvas, float radius) {
+        if (style.rim <= 0f) return;
         if (dark) {
             float glow = 5f * density;
             if (edgeGlowShader == null || rimShader == null || shaderRim != style.rim) {

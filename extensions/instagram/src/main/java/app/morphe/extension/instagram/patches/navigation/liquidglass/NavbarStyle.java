@@ -81,7 +81,7 @@ public final class NavbarStyle {
         opacity = intPref(Settings.GLASS_OPACITY, 0, 100, 55) / 100f;
         vibrancy = 1.25f;
         edgeClarity = 0.55f;
-        rim = 1.0f;
+        rim = 0f;
         glare = 0.30f;
         shadow = 0.50f;
         int tintIndex = intPref(Settings.GLASS_TINT, 0, TINT_COLORS.length - 1, 0);

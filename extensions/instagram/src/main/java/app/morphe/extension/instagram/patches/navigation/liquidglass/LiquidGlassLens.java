@@ -22,6 +22,7 @@ import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -414,7 +415,7 @@ final class LiquidGlassLens extends View {
                         ? HapticFeedbackConstants.CONFIRM
                         : HapticFeedbackConstants.VIRTUAL_KEY);
             }
-            target.performClick();
+            tapTab(target);
         }
     }
 
@@ -478,6 +479,28 @@ final class LiquidGlassLens extends View {
         startAnimating();
     }
 
+    /**
+     * Taps {@code tab} the way a finger would: a down and an up on it. A bare {@code performClick()}
+     * only reaches a click listener, so a tab that acts on touches instead (Search seemed to be
+     * one) never opened after the glide. If the tab takes neither touch, falls back to the click.
+     */
+    private void tapTab(View tab) {
+        float cx = tab.getWidth() / 2f;
+        float cy = tab.getHeight() / 2f;
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cx, cy, 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 30, MotionEvent.ACTION_UP, cx, cy, 0);
+        boolean handled = false;
+        try {
+            handled = tab.dispatchTouchEvent(down);
+            tab.dispatchTouchEvent(up);
+        } finally {
+            down.recycle();
+            up.recycle();
+        }
+        if (!handled) tab.performClick();
+    }
+
     /** Opens the tab the drop was heading for, if it still is. */
     private void openPending(View target) {
         if (pendingClick != target) return;
@@ -487,7 +510,7 @@ final class LiquidGlassLens extends View {
         // Keep waiting until Instagram selects it, or the selected tab (still the old one for a
         // few hundred ms) pulls the drop back before the switch brings it forward.
         if (target != lastSelected) returnAt = System.nanoTime() + RETURN_GRACE_NS;
-        target.performClick();
+        tapTab(target);
         startAnimating();
     }
 
