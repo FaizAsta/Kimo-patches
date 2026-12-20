@@ -22,7 +22,9 @@ pluginManagement {
 }
 
 plugins {
-    id("app.morphe.patches") version "1.3.4"
+    // 1.3.4 was the last 1.x release: upstream renumbered the plugin to 2.x to match the patcher (2.8.2 here) and the
+    // 1.3.4 files are no longer in the registry. If a newer 2.x is out, bump it here.
+    id("app.morphe.patches") version "2.2.0"
 }
 
 dependencyResolutionManagement {
