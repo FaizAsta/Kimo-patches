@@ -24,10 +24,15 @@ import android.graphics.Shader;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * The iOS 26 selection "droplet", drawn in a view stacked above the tab bar.
@@ -258,6 +263,11 @@ final class LiquidGlassLens extends View {
     private static final long RETURN_GRACE_NS = 700_000_000L;
     /** A tab waiting for the drop opens after this long at the latest. */
     private static final long PENDING_TIMEOUT_MS = 500;
+    /**
+     * How long after a replayed tap (see {@link #tapTab}) to wait for Instagram to select
+     * something before deciding the replay did nothing. Longer than {@link #RETURN_GRACE_NS}.
+     */
+    private static final long VERIFY_TAP_MS = 900;
 
     /** Whether the southstar21 style is on, read once per frame in {@link #sync()}. */
     private boolean southstar21;
@@ -284,6 +294,16 @@ final class LiquidGlassLens extends View {
     private View overTab;
 
     // endregion
+
+    /**
+     * Tabs a replayed tap did not open (Search, on some Instagram builds: it reacts to the raw touch
+     * and not to a click). Their next tap goes to Instagram untouched, so they still open.
+     */
+    private final Set<View> replayFailed = Collections.newSetFromMap(new WeakHashMap<>());
+    /** Counts every change of the selected tab, to tell whether Instagram reacted to a replayed tap. */
+    private int selectionChanges;
+    /** The device id of the finger on the last press, so a replayed tap looks like it came from it. */
+    private int touchDeviceId;
 
     /** Set when this view accepted a touch-down, read by {@link TouchRouter}. */
     boolean claimedDown;
@@ -334,6 +354,11 @@ final class LiquidGlassLens extends View {
             claimedDown = pill.contains(event.getX(), event.getY());
         }
         return false;
+    }
+
+    /** Remembers which touch device pressed the bar, for {@link #tapTab}. */
+    void noteTouchDevice(int deviceId) {
+        touchDeviceId = deviceId;
     }
 
     /** Finger down on the pill: pop the lens towards it. */
@@ -461,12 +486,24 @@ final class LiquidGlassLens extends View {
     boolean deferTapOnOtherTab() {
         View target = pressedTab;
         if (!style().switchAfterGlide || dragging || target == null || target == lastSelected
-                || target.getParent() != bar) {
+                || target.getParent() != bar || !canReplayTap(target)) {
             return false;
         }
         release();
         glideThenOpen(target);
         return true;
+    }
+
+    /**
+     * Whether a tap replayed on {@code tab} after the glide can be expected to open it. Deferring a
+     * tap means Instagram sees the press cancelled and a made up one later, which only works for a
+     * tab that opens from a click listener. A tab that reacts to the raw touches instead (Search
+     * does on some builds) never opened that way, so the drop sat on it and the page stayed put
+     * until another tab was tapped. Those, and any tab a replay already failed on, are left to
+     * Instagram: its own press and lift go through and the drop follows once it selects the tab.
+     */
+    private boolean canReplayTap(View tab) {
+        return tab.hasOnClickListeners() && !replayFailed.contains(tab);
     }
 
     /** Sends the drop to {@code target}, which opens once it has nearly arrived (see {@link #step}). */
@@ -481,15 +518,21 @@ final class LiquidGlassLens extends View {
 
     /**
      * Taps {@code tab} the way a finger would: a down and an up on it. A bare {@code performClick()}
-     * only reaches a click listener, so a tab that acts on touches instead (Search seemed to be
-     * one) never opened after the glide. If the tab takes neither touch, falls back to the click.
+     * only reaches a click listener, so a tab that acts on touches instead (Search is one) never
+     * opened after the glide. The events carry what a real touch does: the touchscreen source, the
+     * finger's device id and screen (raw) coordinates inside the tab, because a handler that
+     * hit-tests the raw position, or ignores input that isn't from a touchscreen, drops a bare
+     * synthetic one. If the tab takes neither touch, falls back to the click.
      */
     private void tapTab(View tab) {
-        float cx = tab.getWidth() / 2f;
-        float cy = tab.getHeight() / 2f;
+        int[] origin = new int[2];
+        tab.getLocationOnScreen(origin);
+        // The tab is drawn scaled around a pivot while the bar shrinks; aim at the middle of what's drawn.
+        float rawX = origin[0] + tab.getWidth() * tab.getScaleX() / 2f;
+        float rawY = origin[1] + tab.getHeight() * tab.getScaleY() / 2f;
         long now = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cx, cy, 0);
-        MotionEvent up = MotionEvent.obtain(now, now + 30, MotionEvent.ACTION_UP, cx, cy, 0);
+        MotionEvent down = touchAt(now, now, MotionEvent.ACTION_DOWN, rawX, rawY, origin);
+        MotionEvent up = touchAt(now, now + 30, MotionEvent.ACTION_UP, rawX, rawY, origin);
         boolean handled = false;
         try {
             handled = tab.dispatchTouchEvent(down);
@@ -501,6 +544,27 @@ final class LiquidGlassLens extends View {
         if (!handled) tab.performClick();
     }
 
+    /**
+     * A single finger touch at the screen position ({@code rawX}, {@code rawY}), as the view whose
+     * top left is at {@code origin} on the screen sees it: {@code getX()} is relative to it,
+     * {@code getRawX()} is not.
+     */
+    private MotionEvent touchAt(long downTime, long eventTime, int action, float rawX, float rawY,
+                                int[] origin) {
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        coords[0].x = rawX;
+        coords[0].y = rawY;
+        coords[0].pressure = action == MotionEvent.ACTION_UP ? 0f : 1f;
+        coords[0].size = 1f;
+        MotionEvent event = MotionEvent.obtain(downTime, eventTime, action, 1, props, coords,
+                0, 0, 1f, 1f, touchDeviceId, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        event.offsetLocation(-origin[0], -origin[1]);
+        return event;
+    }
+
     /** Opens the tab the drop was heading for, if it still is. */
     private void openPending(View target) {
         if (pendingClick != target) return;
@@ -510,8 +574,17 @@ final class LiquidGlassLens extends View {
         // Keep waiting until Instagram selects it, or the selected tab (still the old one for a
         // few hundred ms) pulls the drop back before the switch brings it forward.
         if (target != lastSelected) returnAt = System.nanoTime() + RETURN_GRACE_NS;
+        int changesBefore = selectionChanges;
         tapTab(target);
+        // If Instagram selects nothing at all, this replay didn't work: remember it for next time.
+        postDelayed(() -> verifyTap(target, changesBefore), VERIFY_TAP_MS);
         startAnimating();
+    }
+
+    /** Notes a tab whose replayed tap opened nothing, so its next tap isn't deferred (see {@link #canReplayTap}). */
+    private void verifyTap(View tab, int changesBefore) {
+        if (selectionChanges != changesBefore || tab == lastSelected) return;
+        replayFailed.add(tab);
     }
 
     /** Opens a waiting tab even if the drop stopped animating (the bar got hidden, say). */
@@ -743,6 +816,7 @@ final class LiquidGlassLens extends View {
                     press.kick(2.5f);
                 }
             }
+            selectionChanges++;
             lastSelected = selected;
             startAnimating();
         } else if (selected != null && !tracking && returnAt == 0 && pendingClick == null) {

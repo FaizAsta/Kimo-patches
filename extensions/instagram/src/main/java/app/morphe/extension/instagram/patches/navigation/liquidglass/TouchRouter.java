@@ -90,6 +90,7 @@ final class TouchRouter implements InvocationHandler {
             if (lens.claimedDown) {
                 tracking = true;
                 downX = localX(event);
+                lens.noteTouchDevice(event.getDeviceId());
                 lens.beginPress(downX);
             }
             return handled;
